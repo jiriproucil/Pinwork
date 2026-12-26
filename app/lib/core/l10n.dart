@@ -40,6 +40,20 @@ class LText extends StatelessWidget {
 }
 
 const english = <String, String>{
+  'Vytvořit zálohu': 'Create backup',
+  'Obnovit ze zálohy': 'Restore from backup',
+  'Jeden soubor ZIP obsahuje všechny firmy, záznamy, fotografie a nastavení.':
+      'One ZIP file contains all companies, records, photos and settings.',
+  'Obnova nahradí všechny firmy, záznamy, fotografie a nastavení na tomto počítači. Pokračovat?':
+      'Restoring will replace all companies, records, photos and settings on this computer. Continue?',
+  'Obnovuji data…': 'Restoring data…',
+  'Vytvářím zálohu…': 'Creating backup…',
+  'Data byla obnovena.': 'Data restored.',
+  'Záloha byla uložena.': 'Backup saved.',
+  'Obnova se nezdařila. Vyberte platnou zálohu vytvořenou v Pinworku.':
+      'Could not restore the backup. Choose a valid backup created in Pinwork.',
+  'Zálohu se nepodařilo uložit. Zkontrolujte umístění a volné místo.':
+      'Could not save the backup. Check the destination and available space.',
   'Upozornění na termíny': 'Deadline reminders',
   'Ve všech firmách. Termíny bez času připomenout v 9:00.':
       'For all companies. Remind me at 09:00 for deadlines without a time.',

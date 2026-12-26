@@ -9,6 +9,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart'
 import 'package:uuid/uuid.dart';
 
 import 'backend.dart';
+import 'desktop_backup.dart';
 import 'models.dart';
 
 /// SQLite databáze + fotky jako soubory ve složce aplikace.
@@ -16,11 +17,18 @@ import 'models.dart';
 /// Složka dat: `{Application Support}/Pinwork/`
 ///   pinwork.db
 ///   `photos/{uuid}.jpg`, `photos/{uuid}_t.jpg`
-class SqliteBackend implements Backend {
+class SqliteBackend implements Backend, BackupStorage {
   final Directory? dataDirectory;
   SqliteBackend({this.dataDirectory});
 
   Future<void> close() => _db.close();
+
+  @override
+  Future<void> createBackup(String path) => DesktopBackup(_db, _photoDir).create(path);
+
+  @override
+  Future<void> restoreBackup(String path) =>
+      withReminderLock(() => DesktopBackup(_db, _photoDir).restore(path));
 
   @override
   Future<void> withReminderLock(Future<void> Function() action) async {

@@ -108,14 +108,27 @@ class Repository extends ChangeNotifier {
   List<Record> _allRecords = [];
   Iterable<Record> get _records => _allRecords.where((r) => r.companyId == companyId);
   final _thumbCache = <String, Uint8List?>{};
+  int restoreGeneration = 0;
 
   Future<void> init() async {
     await backend.open();
+    await _loadState();
+  }
+
+  Future<void> restoreBackup(String path) async {
+    await (backend as BackupStorage).restoreBackup(path);
+    _thumbCache.clear();
+    restoreGeneration++;
+    await _loadState();
+  }
+
+  Future<void> _loadState() async {
     _deviceId = await backend.deviceId();
+    _companies.clear();
     _companies[Record.originalCompany] = await backend.readSetting('organization') ?? config.orgName;
     _companies.addAll(await backend.loadCompanies());
     final active = await backend.readSetting('activeCompany');
-    if (active != null && _companies.containsKey(active)) _companyId = active;
+    _companyId = active != null && _companies.containsKey(active) ? active : Record.originalCompany;
     language = await backend.readSetting('language') == 'en' ? 'en' : 'cs';
     remindersEnabled = await backend.readSetting('deadlineReminders') != 'false';
     final savedAppearance = await backend.readSetting('appearance');

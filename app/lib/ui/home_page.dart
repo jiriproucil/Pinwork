@@ -341,7 +341,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
                 Expanded(
-                  key: ValueKey(repo.companyId),
+                  key: ValueKey((repo.companyId, repo.restoreGeneration)),
                   child: switch (page) {
                     0 => Dashboard(
                       onCreate: create,

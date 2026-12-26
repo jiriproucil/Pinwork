@@ -16,6 +16,26 @@ class MainFlutterWindow: NSWindow, UNUserNotificationCenterDelegate {
     let channel = FlutterMethodChannel(
       name: "cz.pinwork/deadlines", binaryMessenger: flutterViewController.engine.binaryMessenger)
     channel.setMethodCallHandler(handleDeadlines)
+    let backups = FlutterMethodChannel(
+      name: "cz.pinwork/backups", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    backups.setMethodCallHandler { call, result in
+      guard call.method == "save", let args = call.arguments as? [String: String],
+            let source = args["source"], let destination = args["destination"] else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          let data = try Data(contentsOf: URL(fileURLWithPath: source), options: .alwaysMapped)
+          try data.write(to: URL(fileURLWithPath: destination), options: .atomic)
+          DispatchQueue.main.async { result(nil) }
+        } catch {
+          DispatchQueue.main.async {
+            result(FlutterError(code: "backup", message: error.localizedDescription, details: nil))
+          }
+        }
+      }
+    }
 
     super.awakeFromNib()
   }

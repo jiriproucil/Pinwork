@@ -1,7 +1,12 @@
+import 'dart:async';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 import '../core/l10n.dart';
+import '../data/backend.dart';
 import '../data/deadline_reminders.dart';
 import 'common.dart';
 
@@ -15,6 +20,86 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   TextEditingController? name;
   bool saving = false;
+  bool pickingBackup = false;
+
+  Future<void> _backup({required bool restore}) async {
+    if (pickingBackup) return;
+    final repo = RepoScope.read(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    const types = [
+      XTypeGroup(label: 'ZIP', extensions: ['zip']),
+    ];
+    setState(() => pickingBackup = true);
+    try {
+      final String? path;
+      if (restore) {
+        path = (await openFile(acceptedTypeGroups: types))?.path;
+        if (path == null || !mounted) return;
+        final ok = await confirm(
+          context,
+          '${p.basename(path)}\n\n${tr(context, 'Obnova nahradí všechny firmy, záznamy, fotografie a nastavení na tomto počítači. Pokračovat?')}',
+          'Obnovit ze zálohy',
+          danger: true,
+        );
+        if (!ok) return;
+      } else {
+        final stamp = DateTime.now()
+            .toIso8601String()
+            .substring(0, 19)
+            .replaceAll(':', '-');
+        path = (await getSaveLocation(
+          suggestedName: 'Pinwork-$stamp.zip',
+          acceptedTypeGroups: types,
+        ))?.path;
+        if (path == null) return;
+      }
+      if (!mounted) return;
+      unawaited(
+        showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => PopScope(
+            canPop: false,
+            child: AlertDialog(
+              title: LText(restore ? 'Obnovuji data…' : 'Vytvářím zálohu…'),
+              content: const LinearProgressIndicator(),
+            ),
+          ),
+        ),
+      );
+      try {
+        if (restore) {
+          await repo.restoreBackup(path);
+        } else {
+          await (repo.backend as BackupStorage).createBackup(path);
+        }
+      } finally {
+        navigator.pop();
+      }
+      messenger.showSnackBar(
+        SnackBar(
+          content: LText(
+            restore ? 'Data byla obnovena.' : 'Záloha byla uložena.',
+          ),
+        ),
+      );
+    } catch (error, stack) {
+      debugPrint('Pinwork backup: $error\n$stack');
+      messenger.showSnackBar(
+        SnackBar(
+          content: LText(
+            restore
+                ? 'Obnova se nezdařila. Vyberte platnou zálohu vytvořenou v Pinworku.'
+                : 'Zálohu se nepodařilo uložit. Zkontrolujte umístění a volné místo.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => pickingBackup = false);
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -214,6 +299,38 @@ class _SettingsPageState extends State<SettingsPage> {
                       ? 'Web slouží jako náhled. Po obnovení stránky se data ztratí.'
                       : 'Záznamy a fotografie se ukládají lokálně v tomto počítači. Aplikace funguje bez internetu.',
                 ),
+                if (repo.backend is BackupStorage &&
+                    !kIsWeb &&
+                    [
+                      TargetPlatform.windows,
+                      TargetPlatform.macOS,
+                    ].contains(defaultTargetPlatform)) ...[
+                  const SizedBox(height: 16),
+                  const LText(
+                    'Jeden soubor ZIP obsahuje všechny firmy, záznamy, fotografie a nastavení.',
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: pickingBackup || saving
+                            ? null
+                            : () => _backup(restore: false),
+                        icon: const Icon(Icons.file_download_outlined),
+                        label: const LText('Vytvořit zálohu'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: pickingBackup || saving
+                            ? null
+                            : () => _backup(restore: true),
+                        icon: const Icon(Icons.restore),
+                        label: const LText('Obnovit ze zálohy'),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 12),
                 const LText(
                   'Sdílení mezi kolegy a cloudové zálohy zatím nejsou součástí této verze.',

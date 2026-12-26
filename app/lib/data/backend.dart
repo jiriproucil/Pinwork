@@ -2,6 +2,11 @@ import 'dart:typed_data';
 
 import 'models.dart';
 
+abstract interface class BackupStorage {
+  Future<void> createBackup(String path);
+  Future<void> restoreBackup(String path);
+}
+
 /// Nízkoúrovňové úložiště. Na Windows/Android/iOS je to SQLite + soubory,
 /// ve webovém náhledu jen paměť (data se po zavření ztratí).
 abstract class Backend {
