@@ -40,12 +40,37 @@ class LText extends StatelessWidget {
 }
 
 const english = <String, String>{
+  'Nepodařilo se otevřít databázi.': 'Could not open the database.',
+  'Vybrat soubory': 'Choose files',
+  'Vybrat z galerie': 'Choose from gallery',
+  'Uzavřeno': 'Closed',
+  'Všechny záznamy jsou uzavřené.': 'All records are closed.',
+  'Pro vybraný typ nejsou žádné otevřené záznamy.':
+      'No open records of this type.',
+  'Firma nebo data se změnily. Otevřete okno znovu.':
+      'The company or data changed. Reopen this window.',
+  'Záznam se mezitím změnil nebo byl smazán. Načtěte znovu aktuální data.':
+      'This record has changed or was deleted. Reload the current data.',
+  'Data byla obnovena v jiném okně. Zavřete a znovu otevřete Pinwork.':
+      'Data was restored in another window. Close and reopen Pinwork.',
+  'Změny byly uloženy, ale nepodařilo se načíst aktuální data. Otevřete Pinwork znovu.': 'Changes were saved, but the latest data could not be loaded. Reopen Pinwork.',
+  'Fotografie chybí nebo je poškozená.': 'A photo is missing or damaged.',
+  'Záznam v záloze obsahuje neplatné údaje.':
+      'A backup record contains invalid data.',
+  'Záznam obsahuje neplatné údaje.': 'A record contains invalid data.',
+  'Obnova byla zastavena. Původní data zůstala zachována.':
+      'Restore stopped. Your original data is unchanged.',
+  'Úplnou zálohu nelze vytvořit.': 'A full backup could not be created.',
+  'Uložit záchrannou kopii': 'Save recovery copy',
+  'Záchranná kopie zachová záznamy a vynechá poškozené nebo neúplné dvojice fotek a náhledů. Vyberte nový soubor ZIP.': 'A recovery copy keeps your records and skips damaged or incomplete photo and thumbnail pairs. Choose a new ZIP file.',
+  'Záchranná kopie byla uložena. Vynechané fotografie':
+      'Recovery copy saved. Photos skipped',
+  'Záchrannou kopii se nepodařilo uložit. Zvolte nový název a zkontrolujte volné místo.': 'Could not save the recovery copy. Choose a new name and check the available space.',
   'Vytvořit zálohu': 'Create backup',
   'Obnovit ze zálohy': 'Restore from backup',
   'Jeden soubor ZIP obsahuje všechny firmy, záznamy, fotografie a nastavení.':
       'One ZIP file contains all companies, records, photos and settings.',
-  'Obnova nahradí všechny firmy, záznamy, fotografie a nastavení na tomto počítači. Pokračovat?':
-      'Restoring will replace all companies, records, photos and settings on this computer. Continue?',
+  'Obnova nahradí všechny firmy, záznamy, fotografie a nastavení na tomto počítači. Pokračovat?': 'Restoring will replace all companies, records, photos and settings on this computer. Continue?',
   'Obnovuji data…': 'Restoring data…',
   'Vytvářím zálohu…': 'Creating backup…',
   'Data byla obnovena.': 'Data restored.',
@@ -57,14 +82,16 @@ const english = <String, String>{
   'Upozornění na termíny': 'Deadline reminders',
   'Ve všech firmách. Termíny bez času připomenout v 9:00.':
       'For all companies. Remind me at 09:00 for deadlines without a time.',
-  'Upozornění se nepodařilo aktualizovat.': 'Could not update deadline reminders.',
+  'Upozornění se nepodařilo aktualizovat.':
+      'Could not update deadline reminders.',
   'Povolte oznámení pro Pinwork v nastavení systému.':
       'Allow notifications for Pinwork in system settings.',
   'Každý záznam na jednu stránku A4': 'One A4 page per record',
   'Místo pro ruční poznámku': 'Space for handwritten notes',
   'Podpis při dokončení': 'Completion signature',
   'Ruční poznámka': 'Handwritten notes',
-  'Potvrzuji dokončení úkolu svým podpisem.': 'I confirm that the work is complete.',
+  'Potvrzuji dokončení úkolu svým podpisem.':
+      'I confirm that the work is complete.',
   'PDF report': 'PDF report',
   'Report evidence': 'Records report',
   'Datum reportu': 'Report date',
@@ -80,7 +107,8 @@ const english = <String, String>{
   'ID zařízení': 'Device ID',
   'Fotografie není dostupná.': 'Photo unavailable.',
   'PDF bylo uloženo.': 'PDF saved.',
-  'PDF bylo uloženo, ale výběr polí se nepodařilo zapamatovat.': 'PDF saved, but field preferences could not be saved.',
+  'PDF bylo uloženo, ale výběr polí se nepodařilo zapamatovat.':
+      'PDF saved, but field preferences could not be saved.',
   'Report se nepodařilo uložit.': 'Could not save the report.',
   'Vybrat vše': 'Select all',
   'Záznamy': 'Records',
@@ -136,7 +164,8 @@ const english = <String, String>{
   'Vaše pracovní prostředí': 'Your workspace',
   'Název firmy': 'Company name',
   'Zadejte název firmy.': 'Enter a company name.',
-  'Název firmy může mít nejvýše 80 znaků.': 'The company name can be up to 80 characters long.',
+  'Název firmy může mít nejvýše 80 znaků.':
+      'The company name can be up to 80 characters long.',
   'Jazyk aplikace': 'App language',
   'Uložit nastavení': 'Save settings',
   'Nastavení uloženo.': 'Settings saved.',

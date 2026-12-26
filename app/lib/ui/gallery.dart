@@ -292,10 +292,16 @@ class _GalleryState extends State<Gallery> with AutomaticKeepAliveClientMixin {
           ScaffoldMessenger.of(context)
               .showSnackBar(SnackBar(content: LText(e.message)));
         }
-      } catch (_) {
+      } catch (error) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: LText('Změny se nepodařilo uložit.')),
+            SnackBar(
+              content: LText(
+                error is StorageConflict
+                    ? error.message
+                    : 'Změny se nepodařilo uložit.',
+              ),
+            ),
           );
         }
       } finally {
@@ -417,13 +423,7 @@ class _GalleryState extends State<Gallery> with AutomaticKeepAliveClientMixin {
     );
     if (action == 'clear') return '';
     if (action != 'pick' || !context.mounted) return null;
-    final now = DateTime.now();
-    final d = await showDatePicker(
-      context: context,
-      initialDate: now,
-      firstDate: DateTime(now.year - 5),
-      lastDate: DateTime(now.year + 10),
-    );
+    final d = await pickDay(context, '');
     return d == null ? null : isoDay(d);
   }
 }

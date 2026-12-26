@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/l10n.dart';
+import '../data/repository.dart';
+import '../data/workspace.dart';
 import 'common.dart';
 import 'dashboard.dart';
 import 'gallery.dart';
@@ -19,7 +21,9 @@ class _HomePageState extends State<HomePage> {
   int page = 0;
   int type = 0;
   void create() async {
+    if (changingCompany) return;
     final repo = RepoScope.read(context);
+    final workspace = Workspace(repo);
     final chosen = await showDialog<int>(
       context: context,
       builder: (c) => SimpleDialog(
@@ -39,7 +43,10 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
     );
-    if (chosen != null && mounted) {
+    if (chosen != null &&
+        mounted &&
+        !changingCompany &&
+        workspace.matches(repo)) {
       await openForm(context, type: repo.config.types[chosen]);
     }
   }
@@ -92,10 +99,16 @@ class _HomePageState extends State<HomePage> {
       if (fromMenu && mounted && MediaQuery.sizeOf(context).width < 900) {
         Navigator.maybePop(context);
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: LText('Změnu firmy se nepodařilo uložit.')),
+          SnackBar(
+            content: LText(
+              error is StorageConflict
+                  ? error.message
+                  : 'Změnu firmy se nepodařilo uložit.',
+            ),
+          ),
         );
       }
     } finally {
@@ -108,6 +121,7 @@ class _HomePageState extends State<HomePage> {
     final repo = RepoScope.of(context);
     final s = Theme.of(context).colorScheme;
     final wide = MediaQuery.sizeOf(context).width >= 900;
+    final companies = repo.companyDisplayNames;
     final titles = ['Přehled', 'Evidence', 'Termíny', 'Nastavení'];
     final icons = [
       Icons.space_dashboard_outlined,
@@ -115,7 +129,7 @@ class _HomePageState extends State<HomePage> {
       Icons.calendar_today_outlined,
       Icons.settings_outlined,
     ];
-    final nav = Column(
+    final navigation = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Padding(
@@ -152,16 +166,14 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
               menuChildren: [
-                for (final company in repo.companies.entries)
+                for (final company in companies.entries)
                   MenuItemButton(
                     onPressed: () => changeCompany(company.key),
                     trailingIcon: company.key == repo.companyId
                         ? const Icon(Icons.check)
                         : null,
                     child: Text(
-                      company.value.isEmpty
-                          ? tr(context, 'Moje firma')
-                          : company.value,
+                      company.value,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -187,9 +199,7 @@ class _HomePageState extends State<HomePage> {
                   children: [
                     Expanded(
                       child: Text(
-                        repo.organization.isEmpty
-                            ? tr(context, 'Moje firma')
-                            : repo.organization,
+                        companies[repo.companyId] ?? tr(context, 'Moje firma'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -220,7 +230,11 @@ class _HomePageState extends State<HomePage> {
               },
             ),
           ),
-        const Spacer(),
+      ],
+    );
+    final footer = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         Padding(
           padding: const EdgeInsets.all(14),
           child: ListTile(
@@ -253,14 +267,29 @@ class _HomePageState extends State<HomePage> {
         ),
       ],
     );
-    return Scaffold(
+    final nav = LayoutBuilder(
+      builder: (_, box) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: box.maxHeight),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [navigation, footer],
+          ),
+        ),
+      ),
+    );
+    final scaffold = Scaffold(
       drawer: wide ? null : Drawer(child: SafeArea(child: nav)),
       appBar: wide
           ? null
           : AppBar(
               title: const Text('Pinwork'),
               actions: [
-                IconButton(onPressed: create, icon: const Icon(Icons.add)),
+                IconButton(
+                  onPressed: changingCompany ? null : create,
+                  icon: const Icon(Icons.add),
+                ),
               ],
             ),
       body: Row(
@@ -278,6 +307,17 @@ class _HomePageState extends State<HomePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (repo.reloadIssue case final issue?)
+                  Material(
+                    color: s.errorContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: LText(
+                        issue,
+                        style: TextStyle(color: s.onErrorContainer),
+                      ),
+                    ),
+                  ),
                 Padding(
                   padding: EdgeInsets.fromLTRB(
                     wide ? 32 : 20,
@@ -322,7 +362,7 @@ class _HomePageState extends State<HomePage> {
                           child: OutlinedButton.icon(
                             icon: const Icon(Icons.picture_as_pdf_outlined),
                             label: const LText('PDF report'),
-                            onPressed: repo.records.isEmpty
+                            onPressed: changingCompany || repo.records.isEmpty
                                 ? null
                                 : () => showDialog<void>(
                                     context: context,
@@ -333,7 +373,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                       if (wide && page != 3)
                         FilledButton.icon(
-                          onPressed: create,
+                          onPressed: changingCompany ? null : create,
                           icon: const Icon(Icons.add),
                           label: const LText('Nový záznam'),
                         ),
@@ -384,6 +424,10 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
+    );
+    return ExcludeFocus(
+      excluding: changingCompany,
+      child: AbsorbPointer(absorbing: changingCompany, child: scaffold),
     );
   }
 }

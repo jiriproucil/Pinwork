@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/config.dart';
 import '../data/models.dart';
+import '../data/repository.dart';
 import 'common.dart';
 import 'record_form.dart';
 
@@ -98,16 +99,72 @@ class _DetailOverlay extends StatelessWidget {
   }
 }
 
-class _DetailContent extends StatelessWidget {
+class _DetailContent extends StatefulWidget {
   final String uuid;
   const _DetailContent({required this.uuid});
 
   @override
+  State<_DetailContent> createState() => _DetailContentState();
+}
+
+class _DetailContentState extends State<_DetailContent> {
+  bool _deleting = false;
+
+  Future<void> _delete(Repository repo, Record record) async {
+    if (_deleting) return;
+    final route = ModalRoute.of(context)!;
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final confirmed = await confirm(
+      context,
+      '${tr(context, 'Smazat')} ${record.code} „${record.title}“?',
+      'Smazat',
+      danger: true,
+    );
+    if (!confirmed || !mounted || _deleting) return;
+    setState(() => _deleting = true);
+    try {
+      await repo.delete(record);
+    } catch (error) {
+      if (mounted) setState(() => _deleting = false);
+      if (messenger.mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: LText(
+              error is StorageConflict
+                  ? error.message
+                  : 'Záznam se nepodařilo smazat.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted || !route.isActive) return;
+    final message = '${record.code} ${tr(context, 'smazáno')}';
+    if (route.isCurrent) {
+      navigator.pop();
+    } else {
+      navigator.removeRoute(route);
+    }
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
   Widget build(BuildContext context) {
     final repo = RepoScope.of(context);
-    final r = repo.byUuid(uuid);
+    final r = repo.byUuid(widget.uuid);
     if (r == null) {
-      // záznam byl smazán
+      // Another window may have deleted the record under an open edit form.
+      // Keep that draft open, but do not leave an empty detail behind it.
+      if (!_deleting) {
+        final route = ModalRoute.of(context)!;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && route.isActive && repo.byUuid(widget.uuid) == null) {
+            Navigator.of(context).removeRoute(route);
+          }
+        });
+      }
       return const SizedBox.shrink();
     }
     final cfg = repo.config;
@@ -214,38 +271,15 @@ class _DetailContent extends StatelessWidget {
                 ),
                 icon: const Icon(Icons.delete_outline),
                 label: const LText('Smazat'),
-                onPressed: () async {
-                  if (!await confirm(
-                    context,
-                    '${tr(context, 'Smazat')} ${r.code} „${r.title}“?',
-                    'Smazat',
-                    danger: true,
-                  )) {
-                    return;
-                  }
-                  try {
-                    await repo.delete(r);
-                  } catch (_) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: LText('Záznam se nepodařilo smazat.')),
-                      );
-                    }
-                    return;
-                  }
-                  if (context.mounted) {
-                    Navigator.pop(context);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('${r.code} ${tr(context, 'smazáno')}')),
-                    );
-                  }
-                },
+                onPressed: _deleting ? null : () => _delete(repo, r),
               ),
               const Spacer(),
               FilledButton.icon(
                 icon: const Icon(Icons.edit_outlined),
                 label: const LText('Upravit'),
-                onPressed: () => openForm(context, type: type, existing: r),
+                onPressed: _deleting
+                    ? null
+                    : () => openForm(context, type: type, existing: r),
               ),
             ],
           ),
@@ -309,8 +343,10 @@ class _PhotoStripState extends State<_PhotoStrip> {
     _i = next;
     final target = photos[next].uuid;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _ctrl.hasClients &&
-          next < widget.photos.length && widget.photos[next].uuid == target) {
+      if (mounted &&
+          _ctrl.hasClients &&
+          next < widget.photos.length &&
+          widget.photos[next].uuid == target) {
         _ctrl.jumpToPage(next);
       }
     });

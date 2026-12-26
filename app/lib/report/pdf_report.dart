@@ -1,12 +1,43 @@
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../core/l10n.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
+import '../data/workspace.dart';
+
+/// Pinwork stores JPEGs with baked orientation. Removing the EXIF segment
+/// from the export copy preserves image quality and leaves local files intact.
+Uint8List _reportPhoto(Uint8List jpeg) {
+  final orientation = img.decodeJpgExif(jpeg)?.imageIfd.orientation ?? 1;
+  final stripped = img.injectJpgExif(jpeg, img.ExifData());
+  if (orientation == 1 && stripped != null && !_hasMetadata(stripped)) {
+    return stripped;
+  }
+  // Normalize older rotated JPEGs and nonstandard files with extra APP
+  // segments. Only the decoded pixels may go back into the report.
+  final decoded = img.decodeJpg(jpeg);
+  if (decoded == null) throw const FormatException('Invalid JPEG');
+  final pixels = img.bakeOrientation(decoded)
+    ..exif = img.ExifData()
+    ..iccProfile = null;
+  return img.encodeJpg(pixels, quality: 92);
+}
+
+bool _hasMetadata(Uint8List bytes) {
+  // Additional EXIF/XMP, IPTC and comment markers must not leak into a PDF.
+  for (var i = 1; i < bytes.length; i++) {
+    if (bytes[i - 1] == 0xff &&
+        (bytes[i] == 0xe1 || bytes[i] == 0xed || bytes[i] == 0xfe)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 enum ReportField {
   company('Název firmy'),
@@ -47,6 +78,13 @@ Future<Uint8List> buildReport(
   DateTime now, {
   bool onePerPage = false,
 }) async {
+  final workspace = Workspace(repo);
+  if (records.any((r) => r.companyId != workspace.companyId)) {
+    throw ValidationError('Firma nebo data se změnily. Otevřete okno znovu.');
+  }
+  final organization = repo.organization;
+  await repo.verifyProfile(records: records);
+  workspace.check(repo);
   final en = repo.language == 'en';
   String translate(String s) => en ? english[s] ?? s : s;
   String day(DateTime d) => en ? isoDay(d) : '${d.day}. ${d.month}. ${d.year}';
@@ -81,8 +119,8 @@ Future<Uint8List> buildReport(
         color: blue,
       ),
     ),
-    if (fields.contains(ReportField.company) && repo.organization.isNotEmpty)
-      pw.Text(repo.organization),
+    if (fields.contains(ReportField.company) && organization.isNotEmpty)
+      pw.Text(organization),
     if (fields.contains(ReportField.date))
       pw.Text('${translate(ReportField.date.label)}: ${day(now)}'),
     if (fields.contains(ReportField.count))
@@ -185,11 +223,17 @@ Future<Uint8List> buildReport(
     }
     details.addAll(paragraphs);
     final photos = selectedPhotos(r);
+    final photoHeading = [
+      translate('Fotografie'),
+      if (!onePerPage && fields.contains(ReportField.code)) r.code,
+      if (!onePerPage && fields.contains(ReportField.title)) r.title,
+    ].join(' · ');
     final grids = <pw.Widget>[];
     for (var offset = 0; offset < photos.length; offset += 4) {
       final cells = <pw.Widget>[];
       for (final photo in photos.skip(offset).take(4)) {
         final bytes = await repo.photoBytes(photo.uuid);
+        workspace.check(repo);
         cells.add(
           pw.Expanded(
             child: pw.Container(
@@ -199,7 +243,10 @@ Future<Uint8List> buildReport(
                   ? pw.Center(
                       child: pw.Text(translate('Fotografie není dostupná.')),
                     )
-                  : pw.Image(pw.MemoryImage(bytes), fit: pw.BoxFit.contain),
+                  : pw.Image(
+                      pw.MemoryImage(_reportPhoto(bytes)),
+                      fit: pw.BoxFit.contain,
+                    ),
             ),
           ),
         );
@@ -211,7 +258,7 @@ Future<Uint8List> buildReport(
             children: [
               pw.SizedBox(height: 5),
               pw.Text(
-                translate('Fotografie'),
+                photoHeading,
                 style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
               ),
               for (var i = 0; i < cells.length; i += 2)
@@ -292,25 +339,29 @@ Future<Uint8List> buildReport(
       body.addAll(writing);
     }
   }
-  if (onePerPage && records.isNotEmpty) return doc.save();
-  doc.addPage(
-    pw.MultiPage(
-      pageFormat: PdfPageFormat.a4,
-      margin: const pw.EdgeInsets.all(38),
-      maxPages: 100000,
-      build: (_) => body,
-      footer: fields.contains(ReportField.pages)
-          ? (c) => pw.Align(
-              alignment: pw.Alignment.centerRight,
-              child: pw.Text(
-                '${c.pageNumber} / ${c.pagesCount}',
-                style: const pw.TextStyle(fontSize: 9),
-              ),
-            )
-          : null,
-    ),
-  );
-  return doc.save();
+  if (!onePerPage || records.isEmpty) {
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(38),
+        maxPages: 100000,
+        build: (_) => body,
+        footer: fields.contains(ReportField.pages)
+            ? (c) => pw.Align(
+                alignment: pw.Alignment.centerRight,
+                child: pw.Text(
+                  '${c.pageNumber} / ${c.pagesCount}',
+                  style: const pw.TextStyle(fontSize: 9),
+                ),
+              )
+            : null,
+      ),
+    );
+  }
+  final result = await doc.save();
+  await repo.verifyProfile();
+  workspace.check(repo);
+  return result;
 }
 
 pw.Widget _writingArea(String label, {required int lines}) => pw.Container(

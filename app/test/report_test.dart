@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,70 @@ import 'package:pinwork/report/pdf_report.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('PDF cannot combine a heading with another company’s records', () async {
+    final repo = Repository(MemoryBackend(), defaultConfig);
+    await repo.init();
+    final task = await repo.save(
+      draft: RecordDraft(type: 'task', status: 'Čeká', priority: 'Střední')
+        ..title = 'First',
+    );
+    await repo.addCompany('Other');
+    await expectLater(
+      buildReport(
+        repo,
+        [task],
+        {ReportField.company, ReportField.title},
+        {},
+        DateTime(2026),
+      ),
+      throwsA(isA<ValidationError>()),
+    );
+  });
+
+  for (final rotated in [false, true]) {
+    test(
+      'PDF strips GPS and author without changing local JPEG (rotated=$rotated)',
+      () async {
+        final repo = Repository(MemoryBackend(), defaultConfig);
+        await repo.init();
+        const marker = 'PrivateMetadataExample';
+        final source = img.Image(width: 48, height: 24);
+        source.exif.imageIfd.copyright = marker;
+        if (rotated) source.exif.imageIfd.orientation = 6;
+        source.exif.gpsIfd
+          ..gpsLatitudeRef = 'N'
+          ..gpsLatitude = 48
+          ..gpsLongitudeRef = 'E'
+          ..gpsLongitude = 14;
+        final jpeg = img.encodeJpg(source);
+        final original = Uint8List.fromList(jpeg);
+        expect(img.decodeJpgExif(jpeg)!.gpsIfd.gpsLatitude, 48);
+        final task = await repo.save(
+          draft: RecordDraft(type: 'task', status: 'Čeká', priority: 'Střední')
+            ..title = 'Check',
+          newPhotos: [PreparedPhoto(jpeg, jpeg)],
+        );
+        final bytes = await buildReport(
+          repo,
+          [task],
+          {ReportField.photos},
+          {},
+          DateTime(2026),
+        );
+        final raw = latin1.decode(bytes);
+        expect(raw, isNot(contains(marker)));
+        final start = raw.indexOf('\xff\xd8\xff');
+        expect(start, greaterThan(0));
+        final end = raw.indexOf('\xff\xd9', start);
+        expect(end, greaterThan(start));
+        final exported = bytes.sublist(start, end + 2);
+        expect(img.decodeJpgExif(exported), isNull);
+        final result = img.decodeJpg(exported)!;
+        expect((result.width, result.height), rotated ? (24, 48) : (48, 24));
+        expect(await repo.photoBytes(task.photos.single.uuid), original);
+      },
+    );
+  }
   test(
     'Report supports selected fields and notes spanning several A4 pages',
     () async {
@@ -160,6 +225,10 @@ void main() {
           if (sheets) expect(pages, count == 4 ? 1 : 2);
           if (count == 5) expect(pages, greaterThanOrEqualTo(2));
           final sample = Platform.environment['PINWORK_GRID_PDF'];
+          final continuation = Platform.environment['PINWORK_CONTINUATION_PDF'];
+          if (!sheets && count == 5 && continuation != null) {
+            await File(continuation).writeAsBytes(pdf);
+          }
           if (sheets && count == 4 && sample != null) {
             await File(sample).writeAsBytes(pdf);
           }

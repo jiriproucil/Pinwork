@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/config.dart';
+import 'core/l10n.dart';
 import 'data/backend_factory.dart';
 import 'data/deadline_reminders.dart';
 import 'data/repository.dart';
@@ -18,9 +19,7 @@ Future<void> main() async {
     error = e;
   }
   final app = PinworkApp(repo: repo, startupError: error);
-  runApp(error == null && supportsDeadlineReminders
-      ? DeadlineReminderHost(repo: repo, child: app)
-      : app);
+  runApp(error == null ? DeadlineReminderHost(repo: repo, child: app) : app);
 }
 
 class PinworkApp extends StatelessWidget {
@@ -50,10 +49,12 @@ class PinworkApp extends StatelessWidget {
     return ThemeData(
       colorScheme: scheme,
       useMaterial3: true,
-      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      )),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+      ),
       chipTheme: ChipThemeData(
         showCheckmark: false,
         side: BorderSide.none,
@@ -93,7 +94,7 @@ class PinworkApp extends StatelessWidget {
       builder: (context, _) => MaterialApp(
         title: repo.config.appName,
         debugShowCheckedModeBanner: false,
-        locale: Locale(repo.language),
+        locale: startupError == null ? Locale(repo.language) : null,
         supportedLocales: const [Locale('cs'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         theme: _theme(Brightness.light),
@@ -109,8 +110,10 @@ class PinworkApp extends StatelessWidget {
                 body: Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
-                    child: Text(
-                      'Nepodařilo se otevřít databázi:\n$startupError',
+                    child: Builder(
+                      builder: (context) => Text(
+                        '${tr(context, 'Nepodařilo se otevřít databázi.')}\n$startupError',
+                      ),
                     ),
                   ),
                 ),

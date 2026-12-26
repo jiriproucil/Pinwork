@@ -34,7 +34,7 @@ String formatDay(String iso, [BuildContext? context]) {
   if (d == null) return '';
   final day = context == null
       ? '${d.day}. ${d.month}. ${d.year}'
-      : MaterialLocalizations.of(context).formatMediumDate(d);
+      : MaterialLocalizations.of(context).formatShortDate(d);
   if (iso.length != 16) return day;
   final time = context == null
       ? iso.substring(11)

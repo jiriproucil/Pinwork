@@ -49,7 +49,7 @@ class _DashboardState extends State<Dashboard> {
         s.primary,
       ),
       (
-        'Dokončeno',
+        'Uzavřeno',
         all.where((r) => !repo.isOpen(r)).length,
         Icons.check_circle_outline,
         const Color(0xFF168466),
@@ -164,7 +164,7 @@ class _DashboardState extends State<Dashboard> {
                 ),
                 const SizedBox(height: 12),
                 const Divider(height: 1),
-                if (rows.isEmpty)
+                if (all.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 46),
                     child: Column(
@@ -195,6 +195,16 @@ class _DashboardState extends State<Dashboard> {
                           child: const LText('Vytvořit první záznam'),
                         ),
                       ],
+                    ),
+                  )
+                else if (rows.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 36),
+                    child: LText(
+                      type == null
+                          ? 'Všechny záznamy jsou uzavřené.'
+                          : 'Pro vybraný typ nejsou žádné otevřené záznamy.',
+                      textAlign: TextAlign.center,
                     ),
                   )
                 else ...[

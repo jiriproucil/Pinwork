@@ -19,7 +19,8 @@ import 'models.dart';
 /// Složka dat: `{Application Support}/Pinwork/`
 ///   pinwork.db
 ///   `photos/{uuid}.jpg`, `photos/{uuid}_t.jpg`
-class SqliteBackend implements Backend, BackupStorage {
+class SqliteBackend extends Backend
+    implements BackupStorage, RecoveryBackupStorage {
   final Directory? dataDirectory;
   SqliteBackend({this.dataDirectory});
 
@@ -35,27 +36,87 @@ class SqliteBackend implements Backend, BackupStorage {
       _withBackupLock(() => DesktopBackup(_db, _photoDir).create(path));
 
   @override
-  Future<void> restoreBackup(String path) => _withBackupLock(
-    () => withReminderLock(() => DesktopBackup(_db, _photoDir).restore(path)),
-  );
+  Future<int> createRecoveryBackup(String path) =>
+      _withBackupLock(() => DesktopBackup(_db, _photoDir).createRecovery(path));
 
-  Future<void> _withBackupLock(Future<void> Function() action) =>
+  @override
+  Future<int> createProfileBackup(
+    String generation,
+    String path, {
+    required bool recovery,
+  }) => _withBackupLock(() async {
+    if (await profileGeneration() != generation) {
+      throw const StorageConflict.profile();
+    }
+    final backup = DesktopBackup(_db, _photoDir);
+    if (recovery) return backup.createRecovery(path);
+    await backup.create(path);
+    return 0;
+  });
+
+  @override
+  Future<void> restoreBackup(String path) => _restoreBackup(null, path);
+
+  @override
+  Future<void> restoreProfileBackup(String generation, String path) =>
+      _restoreBackup(generation, path);
+
+  Future<void> _restoreBackup(String? generation, String path) =>
+      _withBackupLock(
+        () => withReminderLock(() async {
+          if (generation != null && await profileGeneration() != generation) {
+            throw const StorageConflict.profile();
+          }
+          await DesktopBackup(_db, _photoDir).restore(path);
+        }),
+      );
+
+  Future<T> _withBackupLock<T>(Future<T> Function() action) =>
       _backups.synchronized(() => _withFileLock('backup.lock', action));
 
   @override
   Future<void> withReminderLock(Future<void> Function() action) =>
       _reminders.synchronized(() => _withFileLock('reminders.lock', action));
 
-  Future<void> _withFileLock(String name, Future<void> Function() action) async {
+  Future<T> _withFileLock<T>(String name, Future<T> Function() action) async {
     final file = File(p.join(_photoDir.parent.path, name));
     final handle = await file.open(mode: FileMode.append);
     try {
       await handle.lock(FileLock.blockingExclusive);
-      await action();
+      return await action();
     } finally {
       // Closing the handle releases the lock, including on process exit.
       await handle.close();
     }
+  }
+
+  Future<String> _generation(DatabaseExecutor db) async {
+    final rows = await db.query(
+      'meta',
+      columns: ['value'],
+      where: "key = 'profile_generation'",
+    );
+    return rows.isEmpty ? '' : rows.single['value'] as String;
+  }
+
+  @override
+  Future<String> profileGeneration() => _generation(_db);
+
+  Future<void> _verifyProfile(Transaction tx, String generation) async {
+    if (await _generation(tx) != generation) {
+      throw const StorageConflict.profile();
+    }
+  }
+
+  Future<void> _verifyCompany(Transaction tx, String id) async {
+    if (id == Record.originalCompany) return;
+    final found = await tx.query(
+      'meta',
+      columns: ['key'],
+      where: 'key = ?',
+      whereArgs: ['setting:company:$id'],
+    );
+    if (found.isEmpty) throw const StorageConflict.profile();
   }
 
   @override
@@ -69,8 +130,26 @@ class SqliteBackend implements Backend, BackupStorage {
   }
 
   @override
-  Future<void> writeSetting(String key, String value) async {
-    await _db.insert('meta', {
+  Future<void> writeSetting(String key, String value) =>
+      _writeSetting(_db, key, value);
+
+  @override
+  Future<void> writeProfileSetting(
+    String generation,
+    String key,
+    String value,
+  ) => _db.transaction((tx) async {
+    await _verifyProfile(tx, generation);
+    if (key == 'activeCompany') await _verifyCompany(tx, value);
+    await _writeSetting(tx, key, value);
+  });
+
+  Future<void> _writeSetting(
+    DatabaseExecutor db,
+    String key,
+    String value,
+  ) async {
+    await db.insert('meta', {
       'key': 'setting:$key',
       'value': value,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
@@ -79,7 +158,11 @@ class SqliteBackend implements Backend, BackupStorage {
   @override
   Future<Map<String, String>> loadCompanies() async {
     const prefix = 'setting:company:';
-    final rows = await _db.query('meta', where: 'key LIKE ?', whereArgs: ['$prefix%']);
+    final rows = await _db.query(
+      'meta',
+      where: 'key LIKE ?',
+      whereArgs: ['$prefix%'],
+    );
     return {
       for (final row in rows)
         (row['key'] as String).substring(prefix.length): row['value'] as String,
@@ -117,11 +200,14 @@ class SqliteBackend implements Backend, BackupStorage {
     )''');
   }
 
-  static const _codeIndex = 'CREATE UNIQUE INDEX records_company_code ON records(company_id, code)';
+  static const _codeIndex =
+      'CREATE UNIQUE INDEX records_company_code ON records(company_id, code)';
 
   static Future<void> _migrate(Database db, int from, int to) async {
     if (from < 3) {
-      await db.execute("ALTER TABLE records ADD COLUMN company_id TEXT NOT NULL DEFAULT '${Record.originalCompany}'");
+      await db.execute(
+        "ALTER TABLE records ADD COLUMN company_id TEXT NOT NULL DEFAULT '${Record.originalCompany}'",
+      );
     }
     if (from < 2) {
       for (final c in ['who', 'due', 'assigned']) {
@@ -134,12 +220,17 @@ class SqliteBackend implements Backend, BackupStorage {
       await db.execute('PRAGMA defer_foreign_keys = ON');
       // Reinsert into the original parent table name so SQLite can resolve
       // deferred references from photos before this upgrade commits.
-      await db.execute('CREATE TEMP TABLE saved_records AS SELECT * FROM records');
+      await db.execute(
+        'CREATE TEMP TABLE saved_records AS SELECT * FROM records',
+      );
       await db.execute('DROP TABLE records');
       await _createRecords(db);
       final columns = (await db.rawQuery('PRAGMA table_info(records)'))
-          .map((row) => row['name'] as String).join(', ');
-      await db.execute('INSERT INTO records ($columns) SELECT $columns FROM saved_records');
+          .map((row) => row['name'] as String)
+          .join(', ');
+      await db.execute(
+        'INSERT INTO records ($columns) SELECT $columns FROM saved_records',
+      );
       await db.execute('DROP TABLE saved_records');
       await db.execute(_codeIndex);
       await seedCompanySequences(db);
@@ -217,8 +308,32 @@ class SqliteBackend implements Backend, BackupStorage {
     orderBy: 'position',
   )).map(Photo.fromMap).toList();
 
+  // A concurrent edit must not pair yesterday's photo list with the new
+  // record revision, which could bypass removal and attachment-count checks.
   @override
-  Future<int> nextSeq(String prefix, int year) => _db.transaction((tx) async {
+  Future<(List<Photo>, List<Record>)> loadSnapshot() async {
+    final (photos, records) = await _db.transaction(
+      (tx) async => (await tx.query('photos'), await tx.query('records')),
+      exclusive: false,
+    );
+    return (
+      photos.map(Photo.fromMap).toList(),
+      records.map(Record.fromMap).toList(),
+    );
+  }
+
+  @override
+  Future<int> nextSeq(String prefix, int year) =>
+      _db.transaction((tx) => _reserve(tx, prefix, year));
+
+  @override
+  Future<int> nextProfileSeq(String generation, String prefix, int year) =>
+      _db.transaction((tx) async {
+        await _verifyProfile(tx, generation);
+        return _reserve(tx, prefix, year);
+      });
+
+  Future<int> _reserve(Transaction tx, String prefix, int year) async {
     final r = await tx.query(
       'sequences',
       where: 'prefix = ? AND year = ?',
@@ -231,38 +346,61 @@ class SqliteBackend implements Backend, BackupStorage {
       'last': next,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
     return next;
-  });
-
-  // Only an existing UUID is an edit. A conflicting company/code must abort
-  // the transaction, including any earlier updates in a bulk save.
-  Future<void> _saveRecord(Transaction tx, Record record) async {
-    final row = record.toMap();
-    final updated = await tx.update(
-      'records',
-      row,
-      where: 'uuid = ?',
-      whereArgs: [record.uuid],
-    );
-    if (updated == 0) await tx.insert('records', row);
   }
 
+  // The generation, ownership and optimistic revision checks share the
+  // transaction with the writes. A conflict rolls back the entire batch.
   @override
-  Future<void> saveRecord(Record record, List<Photo> photos) =>
-      _db.transaction((tx) async {
-        await _saveRecord(tx, record);
-        for (final ph in photos) {
-          await tx.insert(
-            'photos',
-            ph.toMap(),
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
-        }
-      });
-
-  @override
-  Future<void> saveRecords(List<Record> records) => _db.transaction((tx) async {
-    for (final r in records) {
-      await _saveRecord(tx, r);
+  Future<void> commitRecords(
+    String generation,
+    List<RecordChange> changes, {
+    List<Photo>? photos,
+  }) => _db.transaction((tx) async {
+    await _verifyProfile(tx, generation);
+    final verified = <String>{};
+    for (final change in changes) {
+      final record = change.value;
+      if (verified.add(record.companyId)) {
+        await _verifyCompany(tx, record.companyId);
+      }
+      final row = record.toMap();
+      final old = change.previous;
+      if (old == null) {
+        await tx.insert('records', row);
+        continue;
+      }
+      final rows = await tx.query(
+        'records',
+        where: 'uuid = ?',
+        whereArgs: [record.uuid],
+      );
+      change.check(rows.isEmpty ? null : Record.fromMap(rows.single));
+      final before = old.toMap();
+      row.removeWhere((key, value) => before[key] == value);
+      if (row.isEmpty) continue;
+      final updated = await tx.update(
+        'records',
+        row,
+        where: 'uuid = ? AND company_id = ? AND deleted_at IS NULL AND updated_at = ?',
+        whereArgs: [record.uuid, old.companyId, rows.single['updated_at']],
+      );
+      if (updated != 1) throw const StorageConflict.record();
+    }
+    for (final ph in photos ?? const <Photo>[]) {
+      if (ph.recordUuid != changes.single.value.uuid) {
+        throw const StorageConflict.record();
+      }
+      if (ph.deletedAt == null) {
+        await tx.insert('photos', ph.toMap());
+      } else {
+        final removed = await tx.update(
+          'photos',
+          {'deleted_at': ph.deletedAt!.toIso8601String()},
+          where: 'uuid = ? AND record_uuid = ? AND deleted_at IS NULL',
+          whereArgs: [ph.uuid, ph.recordUuid],
+        );
+        if (removed != 1) throw const StorageConflict.record();
+      }
     }
   });
 
@@ -291,10 +429,11 @@ class SqliteBackend implements Backend, BackupStorage {
   }
 
   @override
-  Future<bool> codeExists(String companyId, String code) async => (await _db.query(
-    'records',
-    columns: ['uuid'],
-    where: 'company_id = ? AND code = ?',
-    whereArgs: [companyId, code],
-  )).isNotEmpty;
+  Future<bool> codeExists(String companyId, String code) async =>
+      (await _db.query(
+        'records',
+        columns: ['uuid'],
+        where: 'company_id = ? AND code = ?',
+        whereArgs: [companyId, code],
+      )).isNotEmpty;
 }

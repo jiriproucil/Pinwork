@@ -5,11 +5,15 @@ import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/config.dart';
+import 'backend.dart';
 import 'company_sequences.dart';
+import 'date_validation.dart';
 import 'models.dart';
 
 const _manifestName = 'pinwork.json';
@@ -26,6 +30,12 @@ class DesktopBackup {
   DesktopBackup(this.db, this.photos);
 
   Future<void> create(String path) async {
+    await _create(path, recovery: false);
+  }
+
+  Future<int> createRecovery(String path) => _create(path, recovery: true);
+
+  Future<int> _create(String path, {required bool recovery}) async {
     if (p.extension(path).toLowerCase() != '.zip') {
       throw const FormatException('Expected .zip');
     }
@@ -55,14 +65,37 @@ class DesktopBackup {
       });
       // Normal saves allocate fresh photo IDs. The backup lock keeps restore
       // from reclaiming files referenced by this snapshot while ZIP is written.
-      await Isolate.run(() => _writeZip(staged, photoPath, manifest));
-      if (Platform.isMacOS) {
-        await const MethodChannel(
-          'cz.pinwork/backups',
-        ).invokeMethod<void>('save', {'source': staged, 'destination': path});
-      } else {
-        await File(staged).rename(path);
+      final skipped = await Isolate.run(
+        () => _writeZip(staged, photoPath, manifest, recovery: recovery),
+      );
+      final destination = File(path);
+      // A partial recovery must never replace a complete backup. Reserve a
+      // fresh path immediately before publication. NSSavePanel can already
+      // have created an empty placeholder for the security-scoped URL.
+      final reserve =
+          recovery &&
+          !(Platform.isMacOS &&
+              await FileSystemEntity.type(path, followLinks: false) ==
+                  FileSystemEntityType.file &&
+              await destination.length() == 0);
+      if (reserve) await destination.create(exclusive: true);
+      try {
+        if (Platform.isMacOS) {
+          await const MethodChannel(
+            'cz.pinwork/backups',
+          ).invokeMethod<void>('save', {'source': staged, 'destination': path});
+        } else {
+          await File(staged).rename(path);
+        }
+      } catch (_) {
+        if (reserve &&
+            await destination.exists() &&
+            await destination.length() == 0) {
+          await _removeTemp(destination);
+        }
+        rethrow;
       }
+      return skipped;
     } finally {
       await _removeTemp(temp);
     }
@@ -75,12 +108,21 @@ class DesktopBackup {
       final stagePath = stage.path;
       final manifest = await Isolate.run(() => _unpack(path, stagePath));
       final previousIds = await db.transaction((tx) async {
-        final old = await tx.query('photos', columns: ['uuid']);
+        final old = (await tx.query(
+          'photos',
+          columns: ['uuid'],
+        )).map((row) => row['uuid'] as String).toList();
+        final localIds = {for (final id in old) id.toLowerCase(): id};
         for (final table in ['photos', 'records', 'sequences']) {
           await tx.delete(table);
         }
         await tx.delete('meta', where: _portableSettings);
         final batch = tx.batch();
+        // This token belongs to this installation, never to the ZIP.
+        batch.insert('meta', {
+          'key': 'profile_generation',
+          'value': const Uuid().v4(),
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
         final settings = manifest['settings'] as Map<String, dynamic>;
         for (final entry in settings.entries) {
           if (entry.key != 'scheduledDeadlines') {
@@ -98,19 +140,17 @@ class DesktopBackup {
           });
         }
         for (final row in _rows(manifest, 'records')) {
-          final record = Record.fromMap(row);
-          if (record.companyId != Record.originalCompany &&
-              !settings.containsKey('company:${record.companyId}')) {
-            throw _invalid;
-          }
-          batch.insert('records', record.toMap());
+          batch.insert('records', Record.fromMap(row).toMap());
         }
-        final keptIds = <String>{};
         for (final row in _rows(manifest, 'photos')) {
           final photo = Photo.fromMap(row);
-          final id = await _installPhoto(stage, photo.uuid, installed);
+          final id = await _installPhoto(
+            stage,
+            photo.uuid,
+            localIds[photo.uuid.toLowerCase()] ?? photo.uuid,
+            installed,
+          );
           batch.insert('photos', {...photo.toMap(), 'uuid': id});
-          keptIds.add(id);
         }
         await batch.commit(noResult: true);
         await seedCompanySequences(tx);
@@ -118,10 +158,13 @@ class DesktopBackup {
             .isNotEmpty) {
           throw _invalid;
         }
-        return old
-            .map((row) => row['uuid'] as String)
-            .where((id) => !keptIds.contains(id))
-            .toList();
+        // Read back the replacement set inside the transaction. An uppercase
+        // UUID may refer to exactly the same files on Windows and macOS.
+        final keptIds = {
+          for (final row in await tx.query('photos', columns: ['uuid']))
+            (row['uuid'] as String).toLowerCase(),
+        };
+        return old.where((id) => !keptIds.contains(id.toLowerCase())).toList();
       });
       installed.clear(); // The committed records now own these files.
       // Restores are serialized and normal saves only allocate fresh photo IDs.
@@ -140,18 +183,18 @@ class DesktopBackup {
 
   Future<String> _installPhoto(
     Directory stage,
-    String id,
+    String sourceId,
+    String targetId,
     List<File> installed,
   ) async {
-    var targetId = id;
     // Photo files are immutable. Reuse an identical local copy. If a file
     // differs, allocate a new pair so rollback can still serve the old photo.
-    for (final name in _names(id)) {
-      final existing = File(p.join(photos.path, name));
+    for (final suffix in ['.jpg', '_t.jpg']) {
+      final existing = File(p.join(photos.path, '$targetId$suffix'));
       if (await existing.exists() &&
           !listEquals(
             await existing.readAsBytes(),
-            await File(p.join(stage.path, name)).readAsBytes(),
+            await File(p.join(stage.path, '$sourceId$suffix')).readAsBytes(),
           )) {
         targetId = const Uuid().v4();
         break;
@@ -160,7 +203,7 @@ class DesktopBackup {
     for (final suffix in ['.jpg', '_t.jpg']) {
       final dest = File(p.join(photos.path, '$targetId$suffix'));
       if (await dest.exists()) continue;
-      await File(p.join(stage.path, '$id$suffix')).rename(dest.path);
+      await File(p.join(stage.path, '$sourceId$suffix')).rename(dest.path);
       installed.add(dest);
     }
     return targetId;
@@ -177,20 +220,149 @@ List<String> _names(String id) {
   return ['$id.jpg', '${id}_t.jpg'];
 }
 
-void _writeZip(String path, String photoPath, Map<String, Object> manifest) {
-  final zip = ZipFileEncoder()..create(path, level: ZipFileEncoder.store);
-  try {
-    zip.addArchiveFile(ArchiveFile.string(_manifestName, jsonEncode(manifest)));
-    for (final row in manifest['photos'] as List<Map<String, Object?>>) {
-      for (final name in _names(row['uuid'] as String)) {
-        final file = File(p.join(photoPath, name));
-        if (file.lengthSync() == 0) throw _invalid;
-        zip.addFileSync(file, 'photos/$name');
-      }
+// Run exactly the same checks before publishing a ZIP and before touching
+// the current database. Version 1 can omit company_id and optional dates.
+Map<String, String> _validateManifest(Map<String, dynamic> manifest) {
+  final settings = manifest['settings'] as Map<String, dynamic>;
+  final companies = {
+    Record.originalCompany: settings['organization'] as String? ?? '',
+    for (final entry in settings.entries)
+      if (entry.key.startsWith('company:'))
+        entry.key.substring('company:'.length): entry.value as String,
+  };
+  final language = settings['language'] as String? ?? 'cs';
+  final labels = companyLabels(companies, language);
+  final codes = <String, String>{};
+  for (final row in _rows(manifest, 'records')) {
+    final label = labels[row['company_id'] ?? Record.originalCompany];
+    final localCode = row['code'] as String;
+    final code = labels.length > 1 && label != null
+        ? '$label-$localCode'
+        : localCode;
+    final Record record;
+    try {
+      record = Record.fromMap(row);
+    } on FormatException {
+      throw BackupRecordException(code);
+    } on TypeError {
+      throw BackupRecordException(code);
     }
+    final type = defaultConfig.type(record.type);
+    if (label == null ||
+        type.id != record.type ||
+        !type.statuses.any((s) => s.name == record.status) ||
+        !defaultConfig.priorities.any((p) => p.name == record.priority) ||
+        (record.term.isNotEmpty && defaultConfig.term(record.term) == null) ||
+        (record.assigned.isNotEmpty && !isValidDay(record.assigned)) ||
+        (record.due.isNotEmpty &&
+            !isValidDue(
+              record.due,
+              allowTime: type.id == 'task',
+              checkLocalTime: false,
+            )) ||
+        !_validTimestamps(row)) {
+      throw BackupRecordException(code);
+    }
+    codes[record.uuid] = code;
+  }
+  final seen = <String>{};
+  for (final row in _rows(manifest, 'photos')) {
+    final photo = Photo.fromMap(row);
+    if (!codes.containsKey(photo.recordUuid) ||
+        !seen.add(photo.uuid.toLowerCase()) ||
+        !_photoId.hasMatch(photo.uuid) ||
+        !_validTimestamps(row)) {
+      throw _invalid;
+    }
+  }
+  return codes;
+}
+
+// DateTime.parse also accepts overflowing components. Keep the date and time
+// from the source zone when checking timestamps from older installations.
+final _timestamp = RegExp(
+  r'^(\d{4}-\d{2}-\d{2})(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.,]\d+)?)?(?:[zZ]|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$',
+);
+
+bool _validTimestamps(Map<String, dynamic> row) {
+  for (final key in ['created_at', 'updated_at', 'resolved_at', 'deleted_at']) {
+    final value = row[key] as String?;
+    if (value == null || value.isEmpty) continue;
+    final match = _timestamp.firstMatch(value);
+    if (match == null || !isValidDay(match[1]!)) return false;
+  }
+  return true;
+}
+
+Uint8List _readJpeg(File file, String code) {
+  final Uint8List bytes;
+  try {
+    bytes = file.readAsBytesSync();
+  } on PathNotFoundException {
+    throw BackupPhotoException(code);
+  }
+  // The decoder can tolerate truncated scans. Pinwork's encoder always
+  // finishes the file with a JPEG end-of-image marker.
+  if (bytes.length < 4 ||
+      bytes[bytes.length - 2] != 0xff ||
+      bytes.last != 0xd9) {
+    throw BackupPhotoException(code);
+  }
+  // Decoding alone can produce a blank image if the frame has no scan.
+  // Only codec failures are recoverable here, never storage or ZIP errors.
+  try {
+    final decoder = img.JpegDecoder();
+    if (decoder.isValidFile(bytes) && decoder.decode(bytes) != null) {
+      return bytes;
+    }
+  } catch (_) {
+    throw BackupPhotoException(code);
+  }
+  throw BackupPhotoException(code);
+}
+
+int _writeZip(
+  String path,
+  String photoPath,
+  Map<String, Object> manifest, {
+  required bool recovery,
+}) {
+  final codes = _validateManifest(manifest);
+  final zip = ZipFileEncoder()..create(path, level: ZipFileEncoder.store);
+  final included = <Map<String, dynamic>>[];
+  var skipped = 0;
+  try {
+    for (final row in _rows(manifest, 'photos')) {
+      final code = codes[row['record_uuid']]!;
+      // Validate both files before emitting either. Write the same bytes
+      // that were decoded, even if a file is replaced during the backup.
+      final List<ArchiveFile> pair;
+      try {
+        pair = [
+          for (final name in _names(row['uuid'] as String))
+            ArchiveFile.bytes(
+              'photos/$name',
+              _readJpeg(File(p.join(photoPath, name)), code),
+            ),
+        ];
+      } on BackupPhotoException {
+        if (!recovery) rethrow;
+        skipped++;
+        continue;
+      }
+      pair.forEach(zip.addArchiveFile);
+      included.add(row);
+    }
+    zip.addArchiveFile(
+      ArchiveFile.string(
+        _manifestName,
+        jsonEncode({...manifest, 'photos': included}),
+      ),
+    );
   } finally {
     zip.closeSync();
   }
+  return skipped;
 }
 
 Map<String, dynamic> _unpack(String path, String stage) {
@@ -203,20 +375,21 @@ Map<String, dynamic> _unpack(String path, String stage) {
     }
     final manifest =
         jsonDecode(utf8.decode(header.content)) as Map<String, dynamic>;
-    if (manifest['format'] != 'pinwork' || !{1, 2}.contains(manifest['version'])) {
+    if (manifest['format'] != 'pinwork' ||
+        !{1, 2}.contains(manifest['version'])) {
       throw _invalid;
     }
-    final seen = <String>{};
+    final codes = _validateManifest(manifest);
     for (final row in _rows(manifest, 'photos')) {
       final id = row['uuid'] as String;
-      if (!seen.add(id.toLowerCase())) throw _invalid;
+      final code = codes[row['record_uuid']]!;
       for (final name in _names(id)) {
         final entry = archive.findFile('photos/$name');
         if (entry == null ||
             !entry.isFile ||
             entry.isSymbolicLink ||
             entry.size == 0) {
-          throw _invalid;
+          throw BackupPhotoException(code);
         }
         final output = OutputFileStream(p.join(stage, name));
         try {
@@ -224,6 +397,7 @@ Map<String, dynamic> _unpack(String path, String stage) {
         } finally {
           output.closeSync();
         }
+        _readJpeg(File(p.join(stage, name)), code);
       }
     }
     return manifest;

@@ -61,6 +61,7 @@ class DeadlineReminders {
       final companies = await db.loadCompanies();
       companies[Record.originalCompany] =
           await db.readSetting('organization') ?? repo.config.orgName;
+      final labels = companyLabels(companies, en ? 'en' : 'cs');
       for (final record in await db.loadRecords()) {
         if (record.deletedAt != null || !repo.isOpen(record)) continue;
         final due = repo.dueKey(record);
@@ -70,24 +71,31 @@ class DeadlineReminders {
         if (at == null || at.isBefore(today)) continue;
         final title = [
           en ? 'Due today' : 'Termín dnes',
-          if (timed) due.substring(11),
+          // A legacy deadline may fall in a local daylight-saving gap.
+          if (timed) at.toIso8601String().substring(11, 16),
           if ((companies[record.companyId] ?? '').isNotEmpty)
             companies[record.companyId]!,
         ].join(' · ');
-        final prefix = companyCodePrefix(companies, record.companyId, en ? 'en' : 'cs');
-        wanted.add(_Reminder(record.uuid, at, title, '$prefix${record.localCode} · ${record.title}'));
+        final label = labels[record.companyId];
+        final prefix = labels.length > 1 && label != null ? '$label-' : '';
+        wanted.add(
+          _Reminder(
+            record.uuid,
+            at,
+            title,
+            '$prefix${record.localCode} · ${record.title}',
+          ),
+        );
       }
     }
-    if (wanted.isEmpty && previous == null) {
-      repo.reminderIssue.value = null;
-      return;
-    }
-
+    // The OS may have accepted a notification before a crash or a failed
+    // first ledger write. Even an empty workspace must reconcile the queue.
     final scheduled = await _channel.invokeListMethod<String>('pending');
     if (scheduled == null) {
       repo.reminderIssue.value = 'Upozornění se nepodařilo aktualizovat.';
       return;
     }
+    final snapshotTime = clock();
     final pending = scheduled.toSet();
     final keep = {for (final r in wanted) r.id};
     final cancel = pending.difference(keep);
@@ -109,8 +117,10 @@ class DeadlineReminders {
     wanted.sort((a, b) => a.at.compareTo(b.at));
     for (final r in wanted) {
       final ms = r.at.millisecondsSinceEpoch;
+      // If the deadline passed while cancelling the old text, the replaced
+      // notification was still pending at the snapshot and needs delivery.
       if (pending.contains(r.id) ||
-          (accepted[r.recordId] == ms && !r.at.isAfter(clock()))) {
+          (accepted[r.recordId] == ms && !r.at.isAfter(snapshotTime))) {
         next[r.recordId] = ms;
         continue;
       }
@@ -128,7 +138,7 @@ class DeadlineReminders {
         debugPrint('Deadline reminder: ${error.code} ${error.message}');
       }
     }
-    if (!mapEquals(accepted, next) || previous == null) {
+    if (!mapEquals(accepted, next)) {
       await db.writeSetting(_ledger, jsonEncode(next));
     }
     repo.reminderIssue.value = !allowed
@@ -170,14 +180,33 @@ class DeadlineReminderHost extends StatefulWidget {
 class _DeadlineReminderHostState extends State<DeadlineReminderHost> {
   late final service = DeadlineReminders(widget.repo);
   late final AppLifecycleListener lifecycle;
-  late final Timer timer;
+  Timer? reminderTimer;
+  Timer? clockTimer;
+
+  // Align with minute boundaries regardless of when the window was opened.
+  // The overview also needs these ticks on the web and with reminders off.
+  void _scheduleClockTick() {
+    clockTimer?.cancel();
+    clockTimer = Timer(Duration(seconds: 60 - DateTime.now().second), () {
+      widget.repo.refreshClock();
+      _scheduleClockTick();
+    });
+  }
 
   @override
   void initState() {
     super.initState();
+    _scheduleClockTick();
+    lifecycle = AppLifecycleListener(
+      onResume: () {
+        widget.repo.refreshClock();
+        _scheduleClockTick();
+        unawaited(widget.repo.refreshReminders?.call());
+      },
+    );
+    if (!supportsDeadlineReminders) return;
     widget.repo.refreshReminders = service.refresh;
-    lifecycle = AppLifecycleListener(onResume: service.refresh);
-    timer = Timer.periodic(
+    reminderTimer = Timer.periodic(
       const Duration(minutes: 15),
       (_) => service.refresh(),
     );
@@ -187,7 +216,8 @@ class _DeadlineReminderHostState extends State<DeadlineReminderHost> {
   @override
   void dispose() {
     widget.repo.refreshReminders = null;
-    timer.cancel();
+    reminderTimer?.cancel();
+    clockTimer?.cancel();
     lifecycle.dispose();
     super.dispose();
   }

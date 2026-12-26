@@ -33,11 +33,17 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => saving = true);
     try {
       await persist();
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
       field?.currentState?.reset();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: LText('Nastavení se nepodařilo uložit.')),
+        SnackBar(
+          content: LText(
+            error is StorageConflict
+                ? error.message
+                : 'Nastavení se nepodařilo uložit.',
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => saving = false);
@@ -46,13 +52,24 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _backup({required bool restore}) async {
     if (pickingBackup) return;
+    setState(() => pickingBackup = true);
+    try {
+      await _runBackup(restore: restore);
+    } finally {
+      if (mounted) setState(() => pickingBackup = false);
+    }
+  }
+
+  Future<void> _runBackup({
+    required bool restore,
+    bool recovery = false,
+  }) async {
     final repo = RepoScope.read(context);
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context, rootNavigator: true);
     const types = [
       XTypeGroup(label: 'ZIP', extensions: ['zip']),
     ];
-    setState(() => pickingBackup = true);
     try {
       final String? path;
       if (restore) {
@@ -71,7 +88,9 @@ class _SettingsPageState extends State<SettingsPage> {
             .substring(0, 19)
             .replaceAll(':', '-');
         path = (await getSaveLocation(
-          suggestedName: 'Pinwork-$stamp.zip',
+          suggestedName: recovery
+              ? 'Pinwork-recovery-$stamp.zip'
+              : 'Pinwork-$stamp.zip',
           acceptedTypeGroups: types,
         ))?.path;
         if (path == null) return;
@@ -89,22 +108,74 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       );
       unawaited(navigator.push(progress));
+      int? skipped;
       try {
         if (restore) {
           await repo.restoreBackup(path);
         } else {
-          await (repo.backend as BackupStorage).createBackup(path);
+          final omitted = await repo.createBackup(path, recovery: recovery);
+          if (recovery) skipped = omitted;
         }
       } finally {
         if (progress.isActive) navigator.removeRoute(progress);
       }
       if (!messenger.mounted) return;
+      if (skipped != null && mounted) {
+        final label = tr(
+          context,
+          'Záchranná kopie byla uložena. Vynechané fotografie',
+        );
+        messenger.showSnackBar(SnackBar(content: Text('$label: $skipped')));
+        return;
+      }
       messenger.showSnackBar(
         SnackBar(
           content: LText(
-            restore ? 'Data byla obnovena.' : 'Záloha byla uložena.',
+            restore
+                ? (repo.reloadIssue ?? 'Data byla obnovena.')
+                : 'Záloha byla uložena.',
           ),
         ),
+      );
+    } on StorageConflict catch (error) {
+      if (messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: LText(error.message)));
+      }
+    } on BackupPhotoException catch (error) {
+      if (!mounted) return;
+      final issue =
+          '${tr(context, 'Fotografie chybí nebo je poškozená.')} ${error.recordCode}';
+      if (!restore && !recovery && repo.backend is RecoveryBackupStorage) {
+        final retry = await confirm(
+          context,
+          '${tr(context, 'Úplnou zálohu nelze vytvořit.')}\n$issue\n\n'
+              "${tr(context, 'Záchranná kopie zachová záznamy a vynechá poškozené nebo neúplné dvojice fotek a náhledů. Vyberte nový soubor ZIP.')}",
+          'Uložit záchrannou kopii',
+        );
+        if (retry && mounted) await _runBackup(restore: false, recovery: true);
+      } else {
+        final status = tr(
+          context,
+          restore ? 'Obnova byla zastavena. Původní data zůstala zachována.' : 'Zálohu se nepodařilo uložit. Zkontrolujte umístění a volné místo.',
+        );
+        messenger.showSnackBar(SnackBar(content: Text('$status $issue')));
+      }
+    } on BackupRecordException catch (error) {
+      if (!mounted) return;
+      final status = tr(
+        context,
+        restore
+            ? 'Obnova byla zastavena. Původní data zůstala zachována.'
+            : 'Úplnou zálohu nelze vytvořit.',
+      );
+      final issue = tr(
+        context,
+        restore
+            ? 'Záznam v záloze obsahuje neplatné údaje.'
+            : 'Záznam obsahuje neplatné údaje.',
+      );
+      messenger.showSnackBar(
+        SnackBar(content: Text('$status $issue ${error.recordCode}')),
       );
     } catch (error, stack) {
       debugPrint('Pinwork backup: $error\n$stack');
@@ -114,12 +185,12 @@ class _SettingsPageState extends State<SettingsPage> {
           content: LText(
             restore
                 ? 'Obnova se nezdařila. Vyberte platnou zálohu vytvořenou v Pinworku.'
+                : recovery
+                ? 'Záchrannou kopii se nepodařilo uložit. Zvolte nový název a zkontrolujte volné místo.'
                 : 'Zálohu se nepodařilo uložit. Zkontrolujte umístění a volné místo.',
           ),
         ),
       );
-    } finally {
-      if (mounted) setState(() => pickingBackup = false);
     }
   }
 
@@ -184,7 +255,10 @@ class _SettingsPageState extends State<SettingsPage> {
                       ? null
                       : (v) {
                           if (v != null) {
-                            _savePreference(() => repo.setLanguage(v), field: languageField);
+                            _savePreference(
+                              () => repo.setLanguage(v),
+                              field: languageField,
+                            );
                           }
                         },
                 ),
@@ -208,7 +282,10 @@ class _SettingsPageState extends State<SettingsPage> {
                       ? null
                       : (v) {
                           if (v != null) {
-                            _savePreference(() => repo.setAppearance(v), field: appearanceField);
+                            _savePreference(
+                              () => repo.setAppearance(v),
+                              field: appearanceField,
+                            );
                           }
                         },
                 ),
@@ -223,7 +300,9 @@ class _SettingsPageState extends State<SettingsPage> {
                     value: repo.remindersEnabled,
                     onChanged: saving
                         ? null
-                        : (value) => _savePreference(() => repo.setRemindersEnabled(value)),
+                        : (value) => _savePreference(
+                            () => repo.setRemindersEnabled(value),
+                          ),
                   ),
                   ValueListenableBuilder<String?>(
                     valueListenable: repo.reminderIssue,
@@ -260,6 +339,8 @@ class _SettingsPageState extends State<SettingsPage> {
                                   SnackBar(
                                     content: LText(
                                       error is ValidationError
+                                          ? error.message
+                                          : error is StorageConflict
                                           ? error.message
                                           : 'Nastavení se nepodařilo uložit.',
                                     ),

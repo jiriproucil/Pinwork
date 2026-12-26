@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../core/l10n.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
+import '../data/workspace.dart';
 import '../report/pdf_report.dart';
 import 'common.dart';
 
@@ -15,6 +16,7 @@ class ReportDialog extends StatefulWidget {
 
 class _ReportDialogState extends State<ReportDialog> {
   late final Repository repo;
+  late final Workspace workspace;
   late final List<Record> records;
   late final Set<String> selected;
   late final Set<ReportField> fields;
@@ -27,6 +29,7 @@ class _ReportDialogState extends State<ReportDialog> {
   void initState() {
     super.initState();
     repo = RepoScope.read(context);
+    workspace = Workspace(repo);
     records = repo.records;
     selected = records.map((r) => r.uuid).toSet();
     final saved = repo.reportFields;
@@ -46,11 +49,13 @@ class _ReportDialogState extends State<ReportDialog> {
   }
 
   Future<void> save() async {
+    if (saving) return;
     setState(() {
       saving = true;
       error = null;
     });
     try {
+      workspace.check(repo);
       final now = DateTime.now();
       final location = await getSaveLocation(
         suggestedName: 'Pinwork-${isoDay(now)}.pdf',
@@ -63,6 +68,7 @@ class _ReportDialogState extends State<ReportDialog> {
         ],
       );
       if (location == null || !mounted) return;
+      workspace.check(repo);
       final bytes = await buildReport(
         repo,
         records.where((r) => selected.contains(r.uuid)).toList(),
@@ -71,6 +77,7 @@ class _ReportDialogState extends State<ReportDialog> {
         now,
         onePerPage: onePerPage,
       );
+      workspace.check(repo);
       final path = location.path;
       await XFile.fromData(bytes, mimeType: 'application/pdf').saveTo(path);
       if (!mounted) return;
@@ -88,6 +95,10 @@ class _ReportDialogState extends State<ReportDialog> {
       final text = tr(context, message);
       Navigator.pop(context);
       messenger.showSnackBar(SnackBar(content: Text('$text $path')));
+    } on ValidationError catch (e) {
+      if (mounted) setState(() => error = e.message);
+    } on StorageConflict catch (e) {
+      if (mounted) setState(() => error = e.message);
     } catch (_) {
       if (mounted) setState(() => error = 'Report se nepodařilo uložit.');
     } finally {

@@ -1,12 +1,13 @@
 import 'dart:typed_data';
 
 import 'package:uuid/uuid.dart';
+import 'package:synchronized/synchronized.dart';
 
 import 'backend.dart';
 import 'models.dart';
 
 /// Úložiště v paměti – pro webový náhled a testy.
-class MemoryBackend implements Backend {
+class MemoryBackend extends Backend {
   @override
   Future<void> withReminderLock(Future<void> Function() action) => action();
 
@@ -48,15 +49,33 @@ class MemoryBackend implements Backend {
     return _seq[k] = (_seq[k] ?? 0) + 1;
   }
 
+  final _writes = Lock();
   @override
+  Future<void> commitRecords(
+    String generation,
+    List<RecordChange> changes, {
+    List<Photo>? photos,
+  }) => _writes.synchronized(() async {
+    for (final change in changes) {
+      change.check(_records[change.value.uuid]);
+    }
+    if (photos != null) {
+      await saveRecord(changes.single.value, photos);
+    } else {
+      await saveRecords([for (final change in changes) change.value]);
+    }
+  });
+
   Future<void> saveRecord(Record record, List<Photo> photos) async {
-    _records[record.uuid] = record.copyWith(photos: const [], companyPrefix: '');
+    _records[record.uuid] = record.copyWith(
+      photos: const [],
+      companyPrefix: '',
+    );
     for (final p in photos) {
       _photos[p.uuid] = p;
     }
   }
 
-  @override
   Future<void> saveRecords(List<Record> records) async {
     for (final r in records) {
       _records[r.uuid] = r.copyWith(photos: const [], companyPrefix: '');
@@ -80,6 +99,7 @@ class MemoryBackend implements Backend {
       _files[thumb ? '${uuid}_t' : uuid];
 
   @override
-  Future<bool> codeExists(String companyId, String code) async =>
-      _records.values.any((r) => r.companyId == companyId && r.localCode == code);
+  Future<bool> codeExists(String companyId, String code) async => _records
+      .values
+      .any((r) => r.companyId == companyId && r.localCode == code);
 }

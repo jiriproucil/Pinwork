@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:pinwork/core/config.dart';
+import 'package:pinwork/data/backend.dart';
 import 'package:pinwork/data/backend_sqlite.dart';
 import 'package:pinwork/data/backend_memory.dart';
 import 'package:pinwork/data/image_prep.dart';
@@ -141,11 +142,11 @@ void main() {
       final another = Record.fromMap({...first.toMap(), 'uuid': 'new-id'});
       final edit = Record.fromMap({...first.toMap(), 'title': 'Uncommitted'});
       await expectLater(
-        backend.saveRecord(clash, []),
+        backend.commitRecords('', [RecordChange(first, clash)], photos: []),
         throwsA(isA<DatabaseException>()),
       );
       await expectLater(
-        backend.saveRecords([edit, another]),
+        backend.commitRecords('', [RecordChange(first, edit), RecordChange(null, another)]),
         throwsA(isA<DatabaseException>()),
       );
       final records = await backend.loadRecords();

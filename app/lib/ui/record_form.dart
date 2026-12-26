@@ -9,6 +9,7 @@ import '../core/config.dart';
 import '../data/image_prep.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
+import '../data/workspace.dart';
 import 'common.dart';
 
 /// Otevře formulář pro nový záznam daného typu nebo úpravu existujícího.
@@ -16,11 +17,15 @@ Future<void> openForm(
   BuildContext context, {
   required RecordType type,
   Record? existing,
-}) => Navigator.of(context).push(
-  MaterialPageRoute(
-    builder: (_) => RecordFormPage(type: type, existing: existing),
-  ),
-);
+}) {
+  final workspace = Workspace(RepoScope.read(context));
+  return Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) =>
+          RecordFormPage(type: type, existing: existing, workspace: workspace),
+    ),
+  );
+}
 
 /// Nová fotka ve formuláři – zmenšuje se hned po přidání, uloží se s formulářem.
 class _Pending {
@@ -47,7 +52,13 @@ const _imageExt = [
 class RecordFormPage extends StatefulWidget {
   final RecordType type;
   final Record? existing;
-  const RecordFormPage({super.key, required this.type, this.existing});
+  final Workspace workspace;
+  const RecordFormPage({
+    super.key,
+    required this.type,
+    required this.workspace,
+    this.existing,
+  });
 
   @override
   State<RecordFormPage> createState() => _RecordFormPageState();
@@ -215,6 +226,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
       _toast('Počkejte, fotky se ještě připravují…');
       return;
     }
+    FocusScope.of(context).unfocus();
     setState(() {
       _saving = true;
       _error = null;
@@ -222,6 +234,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
     final repo = RepoScope.read(context);
     final wasNew = _existing == null;
     try {
+      widget.workspace.check(repo);
       final draft =
           RecordDraft(type: type.id, status: _status, priority: _priority)
             ..title = _title.text
@@ -242,7 +255,9 @@ class _RecordFormPageState extends State<RecordFormPage> {
         removedPhotos: _removed,
       );
       if (!mounted) return;
-      final message = '${tr(context, 'Uloženo')} ${saved.code}';
+      final message = repo.reloadIssue == null
+          ? '${tr(context, 'Uloženo')} ${saved.code}'
+          : tr(context, repo.reloadIssue!);
       if (wasNew) {
         // formulář se vyčistí pro další zápis
         setState(() {
@@ -252,19 +267,34 @@ class _RecordFormPageState extends State<RecordFormPage> {
         });
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text('$message. ${tr(context, 'Můžete zadat další.')}')));
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                repo.reloadIssue == null
+                    ? '$message. ${tr(context, 'Můžete zadat další.')}'
+                    : message,
+              ),
+            ),
+          );
       } else {
         Navigator.pop(context);
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(message)));
       }
     } on ValidationError catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) _showSaveError(e.message);
+    } on StorageConflict catch (e) {
+      if (mounted) _showSaveError(e.message);
     } catch (e) {
-      if (mounted) setState(() => _error = 'Uložení se nepodařilo: $e');
+      if (mounted) _showSaveError('Uložení se nepodařilo: $e');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  void _showSaveError(String message) {
+    setState(() => _error = message);
+    _toast(message);
   }
 
   void _toast(String t) {
@@ -306,7 +336,11 @@ class _RecordFormPageState extends State<RecordFormPage> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(e == null ? tr(context, type.newLabel) : '${tr(context, 'Úprava')} · ${e.code}'),
+          title: Text(
+            e == null
+                ? tr(context, type.newLabel)
+                : '${tr(context, 'Úprava')} · ${e.code}',
+          ),
           actions: [
             Padding(
               padding: const EdgeInsets.only(right: 12),
@@ -323,240 +357,252 @@ class _RecordFormPageState extends State<RecordFormPage> {
             ),
           ],
         ),
-        body: DropTarget(
-          onDragEntered: (_) => setState(() => _dragging = true),
-          onDragExited: (_) => setState(() => _dragging = false),
-          onDragDone: (d) {
-            setState(() => _dragging = false);
-            _addFiles(d.files);
-          },
-          child: Stack(
-            children: [
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 760),
-                  child: ListView(
-                    key: ValueKey('form$_formKey'),
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
-                    children: [
-                      _photosSection(context),
-                      const SizedBox(height: 20),
-                      TextField(
-                        controller: _title,
-                        maxLength: Limits.title,
-                        textCapitalization: TextCapitalization.sentences,
-                        decoration: InputDecoration(
-                          labelText: tr(context, 'Název *'),
-                          hintText: tr(context, type.titleHint),
-                          errorText:
-                              _error != null && _title.text.trim().isEmpty
-                              ? _error
-                              : null,
+        body: _lockedWhileSaving(
+          DropTarget(
+            onDragEntered: (_) => setState(() => _dragging = true),
+            onDragExited: (_) => setState(() => _dragging = false),
+            onDragDone: (d) {
+              setState(() => _dragging = false);
+              _addFiles(d.files);
+            },
+            child: Stack(
+              children: [
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 760),
+                    child: ListView(
+                      key: ValueKey('form$_formKey'),
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+                      children: [
+                        _photosSection(context),
+                        const SizedBox(height: 20),
+                        TextField(
+                          controller: _title,
+                          enabled: !_saving,
+                          maxLength: Limits.title,
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: InputDecoration(
+                            labelText: tr(context, 'Název *'),
+                            hintText: tr(context, type.titleHint),
+                            errorText:
+                                _error != null && _title.text.trim().isEmpty
+                                ? _error
+                                : null,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      _locationField(context),
-                      const SizedBox(height: 16),
-                      LayoutBuilder(
-                        builder: (c, box) {
-                          final status = DropdownButtonFormField<String>(
-                            initialValue: _status,
-                            decoration: InputDecoration(
-                              labelText: tr(context, 'Stav'),
-                            ),
-                            items: [
-                              for (final s in type.statuses)
-                                DropdownMenuItem(
-                                  value: s.name,
-                                  child: LText(s.name),
-                                ),
-                            ],
-                            onChanged: (v) => setState(() {
-                              _status = v!;
-                              _dirty = true;
-                            }),
-                          );
-                          final assigned = DateField(
-                            label: type.assignedLabel,
-                            value: _assigned,
-                            onChanged: (v) => setState(() {
-                              _assigned = v;
-                              _dirty = true;
-                            }),
-                          );
-                          final due = DateField(
-                            label: 'Termín do',
-                            value: _due.split('T').first,
-                            onChanged: (v) => setState(() {
-                              _due = v.isNotEmpty && _due.contains('T')
-                                  ? v + _due.substring(10)
-                                  : v;
-                              _dirty = true;
-                            }),
-                          );
-                          // pole podle typu záznamu, po dvou vedle sebe
-                          final fields = <Widget>[
-                            status,
-                            if (type.has(RecordField.who)) _whoField(context),
-                            if (type.has(RecordField.term))
-                              _repairDeadline(context, cfg.termNames)
-                            else if (type.has(RecordField.due))
-                              due,
-                            if (type.id == 'task' && _due.isNotEmpty)
-                              _timeField(context),
-                            if (type.has(RecordField.assigned)) assigned,
-                          ];
-                          if (box.maxWidth < 520) {
-                            return Column(spacing: 16, children: fields);
-                          }
-                          return Column(
-                            spacing: 16,
-                            children: [
-                              for (var i = 0; i < fields.length; i += 2)
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  spacing: 12,
+                        const SizedBox(height: 8),
+                        _locationField(context),
+                        const SizedBox(height: 16),
+                        LayoutBuilder(
+                          builder: (c, box) {
+                            final status = DropdownButtonFormField<String>(
+                              initialValue: _status,
+                              decoration: InputDecoration(
+                                labelText: tr(context, 'Stav'),
+                              ),
+                              items: [
+                                for (final s in type.statuses)
+                                  DropdownMenuItem(
+                                    value: s.name,
+                                    child: LText(s.name),
+                                  ),
+                              ],
+                              onChanged: (v) => setState(() {
+                                _status = v!;
+                                _dirty = true;
+                              }),
+                            );
+                            final assigned = DateField(
+                              label: type.assignedLabel,
+                              value: _assigned,
+                              onChanged: (v) => setState(() {
+                                _assigned = v;
+                                _dirty = true;
+                              }),
+                            );
+                            final due = DateField(
+                              label: 'Termín do',
+                              value: _due.split('T').first,
+                              onChanged: (v) => setState(() {
+                                _due = v.isNotEmpty && _due.contains('T')
+                                    ? v + _due.substring(10)
+                                    : v;
+                                _dirty = true;
+                              }),
+                            );
+                            // pole podle typu záznamu, po dvou vedle sebe
+                            final fields = <Widget>[
+                              status,
+                              if (type.has(RecordField.who)) _whoField(context),
+                              if (type.has(RecordField.term))
+                                _repairDeadline(context, cfg.termNames)
+                              else if (type.has(RecordField.due))
+                                due,
+                              if (type.id == 'task' && _due.isNotEmpty)
+                                _timeField(context),
+                              if (type.has(RecordField.assigned)) assigned,
+                            ];
+                            if (box.maxWidth < 520) {
+                              return Column(spacing: 16, children: fields);
+                            }
+                            return Column(
+                              spacing: 16,
+                              children: [
+                                for (var i = 0; i < fields.length; i += 2)
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    spacing: 12,
+                                    children: [
+                                      Expanded(child: fields[i]),
+                                      Expanded(
+                                        child: i + 1 < fields.length
+                                            ? fields[i + 1]
+                                            : const SizedBox(),
+                                      ),
+                                    ],
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 16),
+                        DropdownButtonFormField<String>(
+                          initialValue: _priority,
+                          isExpanded: true,
+                          decoration: InputDecoration(
+                            labelText: tr(context, 'Priorita'),
+                          ),
+                          items: [
+                            for (final priority in cfg.priorities)
+                              DropdownMenuItem(
+                                value: priority.name,
+                                child: Row(
+                                  spacing: 8,
                                   children: [
-                                    Expanded(child: fields[i]),
-                                    Expanded(
-                                      child: i + 1 < fields.length
-                                          ? fields[i + 1]
-                                          : const SizedBox(),
+                                    Icon(
+                                      Icons.circle,
+                                      size: 12,
+                                      color: priority.color,
                                     ),
+                                    LText(priority.name),
                                   ],
                                 ),
-                            ],
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      DropdownButtonFormField<String>(
-                        initialValue: _priority,
-                        isExpanded: true,
-                        decoration: InputDecoration(
-                          labelText: tr(context, 'Priorita'),
-                        ),
-                        items: [
-                          for (final priority in cfg.priorities)
-                            DropdownMenuItem(
-                              value: priority.name,
-                              child: Row(
-                                spacing: 8,
-                                children: [
-                                  Icon(
-                                    Icons.circle,
-                                    size: 12,
-                                    color: priority.color,
-                                  ),
-                                  LText(priority.name),
-                                ],
                               ),
+                          ],
+                          onChanged: (value) {
+                            if (value == null || value == _priority) return;
+                            setState(() {
+                              _priority = value;
+                              _dirty = true;
+                            });
+                          },
+                        ),
+                        const SizedBox(height: 20),
+                        TextField(
+                          controller: _desc,
+                          enabled: !_saving,
+                          maxLength: Limits.description,
+                          minLines: 3,
+                          maxLines: 10,
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: InputDecoration(
+                            labelText: tr(context, 'Popis'),
+                            alignLabelWithHint: true,
+                            hintText: tr(
+                              context,
+                              'Co přesně je špatně, co je potřeba udělat, materiál…',
                             ),
-                        ],
-                        onChanged: (value) {
-                          if (value == null || value == _priority) return;
-                          setState(() {
-                            _priority = value;
-                            _dirty = true;
-                          });
-                        },
-                      ),
-                      const SizedBox(height: 20),
-                      TextField(
-                        controller: _desc,
-                        maxLength: Limits.description,
-                        minLines: 3,
-                        maxLines: 10,
-                        textCapitalization: TextCapitalization.sentences,
-                        decoration: InputDecoration(
-                          labelText: tr(context, 'Popis'),
-                          alignLabelWithHint: true,
-                          hintText: tr(
-                            context,
-                            'Co přesně je špatně, co je potřeba udělat, materiál…',
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: _note,
-                        maxLength: Limits.note,
-                        minLines: 2,
-                        maxLines: 10,
-                        textCapitalization: TextCapitalization.sentences,
-                        decoration: InputDecoration(
-                          labelText: tr(context, 'Poznámka'),
-                          alignLabelWithHint: true,
-                          hintText: tr(context, 'Průběh, domluva…'),
-                          suffixIcon: IconButton(
-                            tooltip: tr(context, 'Vložit datum a čas'),
-                            icon: const Icon(Icons.more_time),
-                            onPressed: () {
-                              final line = '${nowStamp()} – ';
-                              final t = _note.text.trimRight();
-                              _note.text = t.isEmpty ? line : '$t\n$line';
-                              _note.selection = TextSelection.collapsed(
-                                offset: _note.text.length,
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                      if (_error != null && _title.text.trim().isNotEmpty) ...[
                         const SizedBox(height: 8),
-                        LText(
-                          _error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
+                        TextField(
+                          controller: _note,
+                          enabled: !_saving,
+                          maxLength: Limits.note,
+                          minLines: 2,
+                          maxLines: 10,
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: InputDecoration(
+                            labelText: tr(context, 'Poznámka'),
+                            alignLabelWithHint: true,
+                            hintText: tr(context, 'Průběh, domluva…'),
+                            suffixIcon: IconButton(
+                              tooltip: tr(context, 'Vložit datum a čas'),
+                              icon: const Icon(Icons.more_time),
+                              onPressed: () {
+                                final line = '${nowStamp()} – ';
+                                final t = _note.text.trimRight();
+                                _note.text = t.isEmpty ? line : '$t\n$line';
+                                _note.selection = TextSelection.collapsed(
+                                  offset: _note.text.length,
+                                );
+                              },
+                            ),
                           ),
                         ),
+                        if (_error != null &&
+                            _title.text.trim().isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          LText(
+                            _error!,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
-              ),
-              if (_dragging)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: Container(
-                      margin: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.primary
-                            .withValues(alpha: 0.08),
-                        border: Border.all(
-                          color: Theme.of(context).colorScheme.primary,
-                          width: 3,
-                        ),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      alignment: Alignment.center,
-                      child: Material(
-                        color: Theme.of(context).colorScheme.primary,
-                        borderRadius: BorderRadius.circular(10),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 22,
-                            vertical: 14,
+                if (_dragging)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Container(
+                        margin: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.primary
+                              .withValues(alpha: 0.08),
+                          border: Border.all(
+                            color: Theme.of(context).colorScheme.primary,
+                            width: 3,
                           ),
-                          child: LText(
-                            'Pusťte fotky sem',
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.onPrimary,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        alignment: Alignment.center,
+                        child: Material(
+                          color: Theme.of(context).colorScheme.primary,
+                          borderRadius: BorderRadius.circular(10),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 22,
+                              vertical: 14,
+                            ),
+                            child: LText(
+                              'Pusťte fotky sem',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.onPrimary,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+
+  Widget _lockedWhileSaving(Widget child) => ExcludeFocus(
+    excluding: _saving,
+    child: AbsorbPointer(absorbing: _saving, child: child),
+  );
 
   Widget _repairDeadline(BuildContext context, List<String> terms) {
     const calendar = 'calendar';
@@ -612,7 +658,11 @@ class _RecordFormPageState extends State<RecordFormPage> {
 
   Widget _timeField(BuildContext context) {
     final hasTime = _due.contains('T');
-    final time = hasTime ? TimeOfDay.fromDateTime(DateTime.parse(_due)) : null;
+    // Keep the selected wall time visible even when the local clock skips it.
+    final parsed = hasTime ? DateTime.tryParse('${_due}Z') : null;
+    final time = parsed == null
+        ? null
+        : TimeOfDay(hour: parsed.hour, minute: parsed.minute);
     void setTime(String suffix) => setState(() {
       _due = _due.substring(0, 10) + suffix;
       _dirty = true;
@@ -692,6 +742,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
       },
       onSelected: (_) => _markDirty(),
       fieldViewBuilder: (context, ctrl, focus, onSubmit) => TextField(
+        enabled: !_saving,
         controller: ctrl,
         focusNode: focus,
         maxLength: maxLength,
