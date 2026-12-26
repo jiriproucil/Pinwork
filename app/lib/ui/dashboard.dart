@@ -28,7 +28,7 @@ class _DashboardState extends State<Dashboard> {
         all
             .where((r) => repo.isOpen(r) && (type == null || type == r.type))
             .toList()
-          ..sort((a, b) => repo.dueKey(a).compareTo(repo.dueKey(b)));
+          ..sort(repo.compareDue);
     final metrics = [
       (
         'Otevřené záznamy',
@@ -235,7 +235,7 @@ class RecordRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Tag(record.status, type.status(record.status).color),
-          if (repo.dueKey(record).length == 10)
+          if (repo.dueKey(record).length >= 10)
             Text(
               '${tr(context, repo.isOverdue(record) ? 'Po termínu' : 'Termín')}: ${formatDay(repo.dueKey(record), context)}',
               style: TextStyle(
@@ -258,9 +258,9 @@ class DeadlinesPage extends StatelessWidget {
     final repo = RepoScope.of(context);
     final rows =
         repo.records
-            .where((r) => repo.isOpen(r) && repo.dueKey(r).length == 10)
+            .where((r) => repo.isOpen(r) && repo.dueKey(r).length >= 10)
             .toList()
-          ..sort((a, b) => repo.dueKey(a).compareTo(repo.dueKey(b)));
+          ..sort(repo.compareDue);
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 28),
       children: [

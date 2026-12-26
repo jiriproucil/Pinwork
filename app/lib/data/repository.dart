@@ -137,8 +137,22 @@ class Repository extends ChangeNotifier {
   bool isOpen(Record r) => !config.type(r.type).isFinal(r.status);
 
   /// Nehotový záznam s pevným termínem, který už uplynul.
-  bool isOverdue(Record r) =>
-      isOpen(r) && dueKey(r).compareTo(isoDay(DateTime.now())) < 0;
+  bool isOverdue(Record r, [DateTime? at]) {
+    if (!isOpen(r)) return false;
+    final due = dueKey(r);
+    final now = at ?? DateTime.now();
+    if (due.length == 16) return now.isAfter(DateTime.parse(due));
+    return due.compareTo(isoDay(now)) < 0;
+  }
+
+  int compareDue(Record a, Record b) {
+    String sortKey(Record r) {
+      final due = dueKey(r);
+      return due.length == 10 ? '${due}T24:00' : due;
+    }
+
+    return sortKey(a).compareTo(sortKey(b));
+  }
 
   Future<Uint8List?> photoBytes(String photoUuid, {bool thumb = false}) async {
     if (!thumb) return backend.readPhoto(photoUuid);
@@ -280,7 +294,8 @@ class Repository extends ChangeNotifier {
       throw ValidationError('Neplatné datum zadání.');
     }
     return _bulk(records, (r) {
-      if (!config.type(r.type).has(RecordField.assigned) || r.assigned == date) {
+      if (!config.type(r.type).has(RecordField.assigned) ||
+          r.assigned == date) {
         return null;
       }
       return {'assigned': date};
@@ -360,7 +375,12 @@ class Repository extends ChangeNotifier {
       ..due = type.has(RecordField.due) ? x.due.trim() : ''
       ..assigned = type.has(RecordField.assigned) ? x.assigned.trim() : '';
     if (d.title.isEmpty) throw ValidationError('Vyplňte název.');
-    if (d.due.isNotEmpty && !_isDay(d.due)) {
+    final timedTask =
+        type.id == 'task' &&
+        RegExp(r'^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$')
+            .hasMatch(d.due) &&
+        _isDay(d.due.substring(0, 10));
+    if (d.due.isNotEmpty && !_isDay(d.due) && !timedTask) {
       throw ValidationError('Neplatný termín.');
     }
     if (d.assigned.isNotEmpty && !_isDay(d.assigned)) {

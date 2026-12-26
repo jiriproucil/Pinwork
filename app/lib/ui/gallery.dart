@@ -83,7 +83,7 @@ class _GalleryState extends State<Gallery> with AutomaticKeepAliveClientMixin {
         y,
       ) => pi(x) - pi(y) != 0 ? pi(x) - pi(y) : -byCreated(x, y),
       SortBy.term => (x, y) {
-        final c = repo.dueKey(x).compareTo(repo.dueKey(y));
+        final c = repo.compareDue(x, y);
         if (c != 0) return c;
         return pi(x) - pi(y) != 0 ? pi(x) - pi(y) : byCreated(x, y);
       },

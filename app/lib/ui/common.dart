@@ -35,9 +35,14 @@ String nowStamp() {
 String formatDay(String iso, [BuildContext? context]) {
   final d = DateTime.tryParse(iso);
   if (d == null) return '';
-  return context == null
+  final day = context == null
       ? '${d.day}. ${d.month}. ${d.year}'
       : MaterialLocalizations.of(context).formatMediumDate(d);
+  if (iso.length != 16) return day;
+  final time = context == null
+      ? iso.substring(11)
+      : TimeOfDay.fromDateTime(d).format(context);
+  return '$day $time';
 }
 
 const urgentColor = Color(0xFFC62D1F);
@@ -63,6 +68,19 @@ Widget? termTag(BuildContext context, Repository repo, Record r) {
   );
 }
 
+Future<DateTime?> pickDay(BuildContext context, String value) {
+  final now = DateTime.now();
+  final initial = DateTime.tryParse(value) ?? now;
+  final first = DateTime(now.year - 5);
+  final last = DateTime(now.year + 10, 12, 31);
+  return showDatePicker(
+    context: context,
+    initialDate: initial,
+    firstDate: initial.isBefore(first) ? initial : first,
+    lastDate: initial.isAfter(last) ? initial : last,
+  );
+}
+
 /// Pole pro výběr data (RRRR-MM-DD, prázdné = nevyplněno) s českým kalendářem.
 class DateField extends StatelessWidget {
   final String label;
@@ -82,16 +100,7 @@ class DateField extends StatelessWidget {
     return InkWell(
       borderRadius: BorderRadius.circular(4),
       onTap: () async {
-        final now = DateTime.now();
-        final initial = DateTime.tryParse(value) ?? now;
-        final first = DateTime(now.year - 5);
-        final last = DateTime(now.year + 10, 12, 31);
-        final picked = await showDatePicker(
-          context: context,
-          initialDate: initial,
-          firstDate: initial.isBefore(first) ? initial : first,
-          lastDate: initial.isAfter(last) ? initial : last,
-        );
+        final picked = await pickDay(context, value);
         if (context.mounted && picked != null) onChanged(isoDay(picked));
       },
       child: InputDecorator(

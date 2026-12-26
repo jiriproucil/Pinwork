@@ -47,7 +47,7 @@ class Record {
   final String description;
   final String note;
   final String who;        // kdo to má na starost
-  final String due;        // pevný termín RRRR-MM-DD nebo ''
+  final String due;        // místní termín RRRR-MM-DD, u úkolu také RRRR-MM-DDTHH:MM
   final String assigned;   // datum zadání RRRR-MM-DD nebo ''
   final DateTime createdAt;
   final DateTime updatedAt;

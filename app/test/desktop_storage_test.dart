@@ -11,6 +11,26 @@ import 'package:pinwork/data/models.dart';
 import 'package:pinwork/data/repository.dart';
 
 void main() {
+  test('Optional task time determines ordering and overdue status', () async {
+    final repo = Repository(MemoryBackend(), defaultConfig);
+    await repo.init();
+    final draft = RecordDraft(type: 'task', status: 'Čeká', priority: 'Střední')
+      ..title = 'Personal task'
+      ..due = '2028-02-29';
+    final allDay = await repo.save(draft: draft);
+    draft.due = '2028-02-29T09:30';
+    final timed = await repo.save(draft: draft);
+    expect(timed.who, isEmpty);
+    expect(RecordDraft.from(timed).due, draft.due);
+    expect(repo.compareDue(timed, allDay), lessThan(0));
+    expect(repo.isOverdue(timed, DateTime(2028, 2, 29, 9, 29)), isFalse);
+    expect(repo.isOverdue(timed, DateTime(2028, 2, 29, 9, 31)), isTrue);
+    expect(repo.isOverdue(allDay, DateTime(2028, 2, 29, 23, 59)), isFalse);
+    expect(repo.isOverdue(allDay, DateTime(2028, 3, 1)), isTrue);
+    draft.due = '2028-02-29T24:01';
+    await expectLater(repo.save(draft: draft), throwsA(isA<ValidationError>()));
+  });
+
   test('A failed photo write cleans up the entire new batch', () async {
     final backend = _FailSecondPhoto();
     final repo = Repository(backend, defaultConfig);

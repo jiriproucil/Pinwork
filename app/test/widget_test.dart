@@ -7,6 +7,45 @@ import 'package:pinwork/data/repository.dart';
 import 'package:pinwork/main.dart';
 
 void main() {
+  for (final fixedDate in [true, false]) {
+    testWidgets('Issue repair deadline accepts a calendar date or preset ($fixedDate)', (tester) async {
+      tester.view.physicalSize = const Size(1440, 960);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final repo = Repository(MemoryBackend(), defaultConfig);
+      await repo.init();
+      await repo.setLanguage('en');
+      await tester.pumpWidget(PinworkApp(repo: repo));
+      await tester.tap(find.text('New record'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('New issue'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Leak');
+      final deadline = find.descendant(
+        of: find.byWidgetPredicate((w) => w is InputDecorator && w.decoration.labelText == 'Repair deadline'),
+        matching: find.byType(DropdownButton<String>),
+      );
+      Future<void> choose(String label) async {
+        await tester.ensureVisible(deadline);
+        await tester.tap(deadline);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
+      }
+      await choose('Within a week');
+      await choose('Choose a calendar date');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      if (!fixedDate) await choose('Within a week');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      final record = repo.records.single;
+      expect(record.term, fixedDate ? '' : 'Do týdne');
+      expect(record.due, fixedDate ? isoDay(DateTime.now()) : '');
+    });
+  }
+
   test('Record codes follow the creation language and share a yearly sequence', () async {
     final repo = Repository(MemoryBackend(), defaultConfig);
     await repo.init();
@@ -97,10 +136,36 @@ void main() {
       expect(find.text('Title *'), findsOneWidget);
       expect(find.text('Status'), findsOneWidget);
       await tester.enterText(find.byType(TextField).first, 'Úkol');
+      Finder field(String label) => find.byWidgetPredicate(
+        (widget) => widget is InputDecorator && widget.decoration.labelText == label,
+      );
+      final priority = field('Priority');
+      expect(tester.getSize(priority).width, tester.getSize(field('Location')).width);
+      await tester.ensureVisible(priority);
+      await tester.tap(priority);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('High').last);
+      await tester.pumpAndSettle();
+      final dueDate = find.widgetWithText(InkWell, 'Due date').first;
+      await tester.ensureVisible(dueDate);
+      await tester.tap(dueDate);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      final dueTime = find.widgetWithText(InkWell, 'Due time (optional)').first;
+      await tester.ensureVisible(dueTime);
+      await tester.tap(dueTime);
+      await tester.pumpAndSettle();
+      expect(find.byType(TimePickerDialog), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(repo.records.single.title, 'Úkol');
+      expect(repo.records.single.priority, 'Vysoká');
       expect(repo.records.single.type, 'task');
+      expect(repo.records.single.who, isEmpty);
+      expect(repo.records.single.due, matches(RegExp(r'T\d{2}:\d{2}$')));
       expect(tester.takeException(), isNull);
     },
   );

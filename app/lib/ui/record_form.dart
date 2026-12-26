@@ -206,7 +206,9 @@ class _RecordFormPageState extends State<RecordFormPage> {
       return;
     }
     if (_pending.any((p) => p.failed)) {
-      _toast('Odeberte fotografie označené jako chybné a zkuste je přidat znovu.');
+      _toast(
+        'Odeberte fotografie označené jako chybné a zkuste je přidat znovu.',
+      );
       return;
     }
     if (_pending.any((p) => p.prepared == null)) {
@@ -371,35 +373,6 @@ class _RecordFormPageState extends State<RecordFormPage> {
                               _dirty = true;
                             }),
                           );
-                          final term = DropdownButtonFormField<String>(
-                            initialValue: _term,
-                            decoration: InputDecoration(
-                              labelText: type.termLabel,
-                            ),
-                            items: [
-                              const DropdownMenuItem(
-                                value: '',
-                                child: LText('— neurčeno —'),
-                              ),
-                              for (final (i, t) in cfg.termNames.indexed)
-                                DropdownMenuItem(
-                                  value: t,
-                                  child: LText(
-                                    t,
-                                    style: i == 0
-                                        ? const TextStyle(
-                                            color: Color(0xFFC62D1F),
-                                            fontWeight: FontWeight.w600,
-                                          )
-                                        : null,
-                                  ),
-                                ),
-                            ],
-                            onChanged: (v) => setState(() {
-                              _term = v!;
-                              _dirty = true;
-                            }),
-                          );
                           final assigned = DateField(
                             label: type.assignedLabel,
                             value: _assigned,
@@ -410,18 +383,24 @@ class _RecordFormPageState extends State<RecordFormPage> {
                           );
                           final due = DateField(
                             label: 'Termín do',
-                            value: _due,
+                            value: _due.split('T').first,
                             onChanged: (v) => setState(() {
-                              _due = v;
+                              _due = v.isNotEmpty && _due.contains('T')
+                                  ? v + _due.substring(10)
+                                  : v;
                               _dirty = true;
                             }),
                           );
                           // pole podle typu záznamu, po dvou vedle sebe
                           final fields = <Widget>[
                             status,
-                            if (type.has(RecordField.term)) term,
                             if (type.has(RecordField.who)) _whoField(context),
-                            if (type.has(RecordField.due)) due,
+                            if (type.has(RecordField.term))
+                              _repairDeadline(context, cfg.termNames)
+                            else if (type.has(RecordField.due))
+                              due,
+                            if (type.id == 'task' && _due.isNotEmpty)
+                              _timeField(context),
                             if (type.has(RecordField.assigned)) assigned,
                           ];
                           if (box.maxWidth < 520) {
@@ -448,27 +427,36 @@ class _RecordFormPageState extends State<RecordFormPage> {
                         },
                       ),
                       const SizedBox(height: 16),
-                      LText(
-                        'Priorita',
-                        style: Theme.of(context).textTheme.labelLarge,
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        spacing: 6,
-                        children: [
-                          for (final p in cfg.priorities)
-                            Expanded(
-                              child: _PriorityButton(
-                                label: p.name,
-                                color: p.color,
-                                selected: p.name == _priority,
-                                onTap: () => setState(() {
-                                  _priority = p.name;
-                                  _dirty = true;
-                                }),
+                      DropdownButtonFormField<String>(
+                        initialValue: _priority,
+                        isExpanded: true,
+                        decoration: InputDecoration(
+                          labelText: tr(context, 'Priorita'),
+                        ),
+                        items: [
+                          for (final priority in cfg.priorities)
+                            DropdownMenuItem(
+                              value: priority.name,
+                              child: Row(
+                                spacing: 8,
+                                children: [
+                                  Icon(
+                                    Icons.circle,
+                                    size: 12,
+                                    color: priority.color,
+                                  ),
+                                  LText(priority.name),
+                                ],
                               ),
                             ),
                         ],
+                        onChanged: (value) {
+                          if (value == null || value == _priority) return;
+                          setState(() {
+                            _priority = value;
+                            _dirty = true;
+                          });
+                        },
                       ),
                       const SizedBox(height: 20),
                       TextField(
@@ -567,12 +555,103 @@ class _RecordFormPageState extends State<RecordFormPage> {
     );
   }
 
+  Widget _repairDeadline(BuildContext context, List<String> terms) {
+    const calendar = 'calendar';
+    final choices = ['', ...terms, calendar];
+    Widget label(String choice, {bool selected = false}) {
+      if (choice == calendar) {
+        return Text(
+          selected && _due.isNotEmpty
+              ? formatDay(_due, context)
+              : tr(context, 'Vybrat datum z kalendáře'),
+        );
+      }
+      return LText(
+        choice.isEmpty ? '— neurčeno —' : choice,
+        style: choice == terms.firstOrNull
+            ? const TextStyle(color: urgentColor, fontWeight: FontWeight.w600)
+            : null,
+      );
+    }
+
+    return InputDecorator(
+      decoration: InputDecoration(labelText: tr(context, type.termLabel)),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          isDense: true,
+          isExpanded: true,
+          value: _due.isNotEmpty ? calendar : _term,
+          items: [
+            for (final choice in choices)
+              DropdownMenuItem(value: choice, child: label(choice)),
+          ],
+          selectedItemBuilder: (_) => [
+            for (final choice in choices) label(choice, selected: true),
+          ],
+          onChanged: (choice) async {
+            if (choice == null) return;
+            String date = '';
+            if (choice == calendar) {
+              final picked = await pickDay(context, _due);
+              if (!mounted || picked == null) return;
+              date = isoDay(picked);
+            }
+            setState(() {
+              _due = date;
+              _term = choice == calendar ? '' : choice;
+              _dirty = true;
+            });
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _timeField(BuildContext context) {
+    final hasTime = _due.contains('T');
+    final time = hasTime ? TimeOfDay.fromDateTime(DateTime.parse(_due)) : null;
+    void setTime(String suffix) => setState(() {
+      _due = _due.substring(0, 10) + suffix;
+      _dirty = true;
+    });
+    return InkWell(
+      onTap: () async {
+        final picked = await showTimePicker(
+          context: context,
+          initialTime: time ?? TimeOfDay.now(),
+        );
+        if (mounted && picked != null) {
+          setTime(
+            'T${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}',
+          );
+        }
+      },
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: tr(context, 'Čas termínu (volitelné)'),
+          prefixIcon: const Icon(Icons.schedule),
+          suffixIcon: time == null
+              ? null
+              : IconButton(
+                  tooltip: tr(context, 'Vymazat čas'),
+                  icon: const Icon(Icons.clear),
+                  onPressed: () => setTime(''),
+                ),
+        ),
+        isEmpty: time == null,
+        child: Text(time?.format(context) ?? ''),
+      ),
+    );
+  }
+
   Widget _whoField(BuildContext context) => _suggestField(
     controller: _who,
     focus: _whoFocus,
     options: RepoScope.of(context).people,
     label: 'Kdo to udělá',
-    hint: 'kdo má úkol na starost',
+    hint: type.id == 'task'
+        ? 'Pro sebe nechte prázdné'
+        : 'kdo má úkol na starost',
     icon: Icons.person_outline,
     maxLength: Limits.who,
   );
@@ -758,53 +837,6 @@ class _RecordFormPageState extends State<RecordFormPage> {
             style: TextStyle(fontSize: 13, color: scheme.outline),
           ),
       ],
-    );
-  }
-}
-
-/// Tlačítko priority – vybraná je podbarvená barvou priority.
-class _PriorityButton extends StatelessWidget {
-  final String label;
-  final Color color;
-  final bool selected;
-  final VoidCallback onTap;
-  const _PriorityButton({
-    required this.label,
-    required this.color,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final c = dark ? Color.lerp(color, Colors.white, 0.3)! : color;
-    return Material(
-      color: selected ? c.withValues(alpha: 0.16) : Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(
-          color: selected ? c : Theme.of(context).colorScheme.outlineVariant,
-          width: selected ? 2 : 1,
-        ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 11),
-          child: LText(
-            label,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: selected ? c : null,
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
