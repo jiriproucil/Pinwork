@@ -12,6 +12,51 @@ import 'package:pinwork/report/pdf_report.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('PDF refuses a record edited or deleted in a second window', () async {
+    final db = MemoryBackend();
+    final first = Repository(db, defaultConfig);
+    final other = Repository(db, defaultConfig);
+    await first.init();
+    final original = await first.save(
+      draft: RecordDraft(type: 'task', status: 'Čeká', priority: 'Střední')
+        ..title = 'Kontrola vrat',
+    );
+    await other.init();
+    final edited = await other.save(
+      existing: original,
+      draft: RecordDraft.from(original)..title = 'Kontrola brány',
+    );
+    Future<Uint8List> export(Record r) =>
+        buildReport(first, [r], {ReportField.title}, {}, DateTime(2026));
+    await expectLater(export(original), throwsA(isA<StorageConflict>()));
+    await other.delete(edited);
+    await expectLater(export(edited), throwsA(isA<StorageConflict>()));
+  });
+
+  test('a broken photo does not prevent printing the other photos', () async {
+    final repo = Repository(MemoryBackend(), defaultConfig);
+    await repo.init();
+    final broken = Uint8List.fromList([0xff, 0xd8, 0xff]);
+    final valid = img.encodeJpg(img.Image(width: 8, height: 6));
+    final record = await repo.save(
+      draft: RecordDraft(type: 'task', status: 'Čeká', priority: 'Střední')
+        ..title = 'Kontrola vrat',
+      newPhotos: [PreparedPhoto(broken, broken), PreparedPhoto(valid, valid)],
+    );
+    final bytes = await buildReport(
+      repo,
+      [record],
+      {ReportField.title, ReportField.photos},
+      {},
+      DateTime(2026),
+    );
+    expect(
+      RegExp(r'/Subtype\s*/Image\b').allMatches(latin1.decode(bytes)),
+      hasLength(1),
+    );
+    expect(await repo.photoBytes(record.photos.first.uuid), broken);
+  });
+
   test('PDF cannot combine a heading with another company’s records', () async {
     final repo = Repository(MemoryBackend(), defaultConfig);
     await repo.init();

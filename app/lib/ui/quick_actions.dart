@@ -76,6 +76,9 @@ class _Hint extends _Choice {
 
 List<_Choice> _choices(Repository repo, String input) {
   final text = input.trim();
+  if (text.startsWith('/') && text.contains(RegExp(r'[\r\n\u2028\u2029]'))) {
+    throw ValidationError('Zadejte jeden příkaz na jednom řádku.');
+  }
   if (text.isEmpty || text == '/') {
     final en = repo.language == 'en';
     return [
@@ -206,8 +209,11 @@ class _QuickPanelState extends State<_QuickPanel> {
     super.dispose();
   }
 
-  void _refresh() {
+  void _refresh({bool queryChanged = false}) {
     final repo = RepoScope.of(context);
+    final selected = !queryChanged && _index >= 0 && _index < _items.length
+        ? _items[_index]
+        : null;
     _error = _copyMessage = null;
     try {
       widget.workspace.check(repo);
@@ -216,18 +222,25 @@ class _QuickPanelState extends State<_QuickPanel> {
       _error = error.message;
       _items = [];
     }
-    // Ambiguous company names must not switch workspaces on the first Enter.
-    _index = _items.length > 1 && _items.first is _Company
-        ? -1
-        : _index.clamp(0, _items.isEmpty ? 0 : _items.length - 1);
+    // Clock ticks and window activation refresh results between keypresses.
+    // Follow the selection by identity, even when a new deadline sorts first.
+    _index = switch (selected) {
+      _Hit(:final record) => _items.indexWhere(
+        (item) => item is _Hit && item.record.uuid == record.uuid,
+      ),
+      _Company(:final id) => _items.indexWhere(
+        (item) => item is _Company && item.id == id,
+      ),
+      _Hint() when _items.firstOrNull is _Hint => _index,
+      null when !queryChanged && _index < 0 => -1,
+      // Ambiguous company names require an explicit choice.
+      _ => _items.length > 1 && _items.first is _Company ? -1 : 0,
+    };
   }
 
   void _changed() {
     if (_scroll.hasClients) _scroll.jumpTo(0);
-    setState(() {
-      _index = 0;
-      _refresh();
-    });
+    setState(() => _refresh(queryChanged: true));
   }
 
   void _move(int step) {
@@ -382,6 +395,11 @@ class _QuickPanelState extends State<_QuickPanel> {
                   identifier: 'pinwork.quick.input',
                   child: TextField(
                     autofocus: true,
+                    // A single-line field silently removes pasted line breaks
+                    // before validation, joining commands and even record codes.
+                    minLines: 1,
+                    maxLines: 2,
+                    textInputAction: TextInputAction.done,
                     controller: _text,
                     focusNode: _focus,
                     decoration: InputDecoration(
@@ -502,8 +520,10 @@ class _QuickPanelState extends State<_QuickPanel> {
           record.localCode,
           tr(context, record.status),
           tr(context, record.priority),
-          if (repo.dueKey(record).length >= 10)
-            repo.dueKey(record).replaceFirst('T', ' '),
+          if (repo.deadline(record) case final due?)
+            due.replaceFirst('T', ' ')
+          else if (record.due.isNotEmpty)
+            tr(context, 'Neplatný termín.'),
           if (record.who.isNotEmpty) record.who,
         ].join(' · '),
       ),

@@ -6,9 +6,26 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../core/l10n.dart';
+import '../data/date_validation.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
 import '../data/workspace.dart';
+
+pw.MemoryImage? _loadReportPhoto(Uint8List? bytes) {
+  if (bytes == null ||
+      bytes.length < 4 ||
+      bytes[bytes.length - 2] != 0xff ||
+      bytes.last != 0xd9) {
+    return null;
+  }
+  try {
+    return pw.MemoryImage(_reportPhoto(bytes));
+  } catch (_) {
+    // A damaged JPEG should get the same placeholder as a missing file.
+    // Never fall back to embedding the original with its metadata.
+    return null;
+  }
+}
 
 /// Pinwork stores JPEGs with baked orientation. Removing the EXIF segment
 /// from the export copy preserves image quality and leaves local files intact.
@@ -158,10 +175,14 @@ Future<Uint8List> buildReport(
         ReportField.status => translate(r.status),
         ReportField.priority => translate(r.priority),
         ReportField.term => translate(r.term),
-        ReportField.assigned => dateValue(r.assigned),
-        ReportField.due => dateValue(
-          repo.dueKey(r).length >= 10 ? repo.dueKey(r) : '',
-        ),
+        ReportField.assigned =>
+          r.assigned.isNotEmpty && !isValidDay(r.assigned)
+              ? translate('Neplatné datum zadání.')
+              : dateValue(r.assigned),
+        ReportField.due => switch (repo.deadline(r)) {
+          final due? => dateValue(due),
+          null => r.due.isEmpty ? '' : translate('Neplatný termín.'),
+        },
         ReportField.created => stamp(r.createdAt),
         ReportField.updated => stamp(r.updatedAt),
         ReportField.resolved => stamp(r.resolvedAt),
@@ -234,19 +255,17 @@ Future<Uint8List> buildReport(
       for (final photo in photos.skip(offset).take(4)) {
         final bytes = await repo.photoBytes(photo.uuid);
         workspace.check(repo);
+        final image = _loadReportPhoto(bytes);
         cells.add(
           pw.Expanded(
             child: pw.Container(
               height: 186,
               padding: const pw.EdgeInsets.all(2),
-              child: bytes == null
+              child: image == null
                   ? pw.Center(
                       child: pw.Text(translate('Fotografie není dostupná.')),
                     )
-                  : pw.Image(
-                      pw.MemoryImage(_reportPhoto(bytes)),
-                      fit: pw.BoxFit.contain,
-                    ),
+                  : pw.Image(image, fit: pw.BoxFit.contain),
             ),
           ),
         );
@@ -359,7 +378,7 @@ Future<Uint8List> buildReport(
     );
   }
   final result = await doc.save();
-  await repo.verifyProfile();
+  await repo.verifyExportRecords(records);
   workspace.check(repo);
   return result;
 }

@@ -20,6 +20,11 @@ class MemoryBackend extends Backend {
   }
 
   @override
+  Future<void> createCompany(String generation, String id, String name) async {
+    _settings.addAll({'company:$id': name, 'activeCompany': id});
+  }
+
+  @override
   Future<Map<String, String>> loadCompanies() async => {
     for (final entry in _settings.entries)
       if (entry.key.startsWith('company:')) entry.key.substring(8): entry.value,

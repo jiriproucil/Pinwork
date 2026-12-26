@@ -63,6 +63,8 @@ const english = <String, String>{
   'Záznam je už uzavřený.': 'This record is already closed.',
   'Neznámý příkaz. Pro nabídku zadejte /.':
       'Unknown command. Type / to show commands.',
+  'Zadejte jeden příkaz na jednom řádku.':
+      'Enter a single command on one line.',
   'Enter otevře návrh. Uložení potvrďte ve formuláři.':
       'Press Enter to review the draft, then save it in the form.',
   'Například /ukol Kontrola vrat | kdo=Jana | priorita=vysoka':
@@ -208,6 +210,7 @@ const english = <String, String>{
   'Nastavení uloženo.': 'Settings saved.',
   'Nastavení se nepodařilo uložit.': 'Could not save settings.',
   'Soukromí a data': 'Privacy and data',
+  'Autor': 'Author',
   'Web slouží jako náhled. Po obnovení stránky se data ztratí.':
       'The web version is a preview. Reloading the page clears its data.',
   'Záznamy a fotografie se ukládají lokálně v tomto počítači. Aplikace funguje bez internetu.': 'Records and photos are stored locally on this computer. The app works offline.',
@@ -306,6 +309,8 @@ const english = <String, String>{
       'Describe the situation, required work and materials…',
   'Průběh, domluva…': 'Progress, arrangements…',
   'Vložit datum a čas': 'Insert date and time',
+  'V poznámce není místo pro datum a čas.':
+      'There is not enough space in the note for the date and time.',
   'Pusťte fotky sem': 'Drop photos here',
   'Kdo to udělá': 'Assigned to',
   'kdo má úkol na starost': 'person responsible for this task',

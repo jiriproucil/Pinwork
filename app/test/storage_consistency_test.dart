@@ -8,6 +8,7 @@ import 'package:pinwork/data/backend_memory.dart';
 import 'package:pinwork/data/backend_sqlite.dart';
 import 'package:pinwork/data/models.dart';
 import 'package:pinwork/data/repository.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 RecordDraft task(String title) =>
     RecordDraft(type: 'task', status: 'Čeká', priority: 'Střední')
@@ -26,6 +27,30 @@ Future<(SqliteBackend, Repository, Directory)> openProfile() async {
 void main() {
   final conflict = throwsA(isA<StorageConflict>());
   group('Transactional record and profile checks', () {
+    test('a failed switch rolls back creation of the new company', () async {
+      final (db, repo, dir) = await openProfile();
+      await repo.setOrganization('Dílna');
+      final sql = await databaseFactoryFfi.openDatabase(
+        '${dir.path}/pinwork.db',
+      );
+      await sql.execute('''
+        CREATE TRIGGER reject_switch BEFORE INSERT ON meta
+        WHEN NEW.key = 'setting:activeCompany'
+        BEGIN SELECT RAISE(ABORT, 'switch failed'); END
+      ''');
+      await expectLater(
+        repo.addCompany('Pobočka'),
+        throwsA(isA<DatabaseException>()),
+      );
+      expect(await db.loadCompanies(), isEmpty);
+      expect(repo.companies, {Record.originalCompany: 'Dílna'});
+      expect(repo.organization, 'Dílna');
+      await sql.execute('DROP TRIGGER reject_switch');
+      await repo.addCompany('Pobočka');
+      expect(await db.loadCompanies(), {repo.companyId: 'Pobočka'});
+      expect(await db.readSetting('activeCompany'), repo.companyId);
+    });
+
     test(
       'a stale row rolls back the batch and cannot undo a deletion',
       () async {

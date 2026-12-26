@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pinwork/core/config.dart';
@@ -157,6 +159,39 @@ void main() {
     },
   );
 
+  test('a broken ledger cannot prevent disabling notifications', () async {
+    await repo.save(draft: draft('2028-03-01'));
+    expect(pending, hasLength(1));
+    await repo.backend.writeSetting('scheduledDeadlines', '{"unfinished":');
+    await repo.setRemindersEnabled(false);
+    expect(pending, isEmpty);
+    expect(repo.reminderIssue.value, isNull);
+    expect(await repo.backend.readSetting('scheduledDeadlines'), '{}');
+  });
+
+  test(
+    'a single invalid entry does not discard valid delivery history',
+    () async {
+      final today = await repo.save(draft: draft('2028-02-29'));
+      expect(delivered, hasLength(1));
+      await repo.backend.writeSetting(
+        'scheduledDeadlines',
+        jsonEncode({today.uuid: delivered.single['at'], 'bad': null}),
+      );
+      final tomorrow = await repo.save(draft: draft('2028-03-01'));
+      expect(pending, hasLength(1));
+      expect(delivered, hasLength(1));
+      expect(repo.reminderIssue.value, isNull);
+      expect(
+        jsonDecode((await repo.backend.readSetting('scheduledDeadlines'))!),
+        {
+          today.uuid: delivered.single['at'],
+          tomorrow.uuid: pending.values.single['at'],
+        },
+      );
+    },
+  );
+
   test(
     'changing a title across the due minute delivers the replacement once',
     () async {
@@ -198,16 +233,27 @@ void main() {
   test('legacy local times match the actual notification clock', () async {
     now = DateTime(2027, 3, 27);
     final r = await repo.save(draft: draft(''));
-    final legacy = Record.fromMap({
-      ...r.toMap(),
-      'due': '2027-03-28T02:30',
-    });
+    final legacy = Record.fromMap({...r.toMap(), 'due': '2027-03-28T02:30'});
     await (repo.backend as MemoryBackend).saveRecord(legacy, const []);
     await service.refresh();
     final request = pending.values.single;
     final at = DateTime.fromMillisecondsSinceEpoch(request['at'] as int);
     expect(request['title'], contains(at.toIso8601String().substring(11, 16)));
   });
+
+  test(
+    'invalid legacy dates do not silently schedule a different day',
+    () async {
+      final r = await repo.save(draft: draft(''));
+      for (final due in ['2028-02-30', '2028-02-29T24:00']) {
+        final legacy = Record.fromMap({...r.toMap(), 'due': due});
+        await (repo.backend as MemoryBackend).saveRecord(legacy, const []);
+        await service.refresh();
+        expect(pending, isEmpty, reason: due);
+        expect(delivered, isEmpty, reason: due);
+      }
+    },
+  );
 
   test('relative deadlines use the same local day as the schedule', () async {
     final r = await repo.save(

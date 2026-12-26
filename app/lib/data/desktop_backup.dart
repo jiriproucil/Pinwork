@@ -223,6 +223,20 @@ List<String> _names(String id) {
 // Run exactly the same checks before publishing a ZIP and before touching
 // the current database. Version 1 can omit company_id and optional dates.
 Map<String, String> _validateManifest(Map<String, dynamic> manifest) {
+  // SQLite column affinity alone does not ensure integer counters. Reject
+  // unusable rows before publishing a ZIP or replacing the current profile.
+  for (final row in _rows(manifest, 'sequences')) {
+    final prefix = row['prefix'];
+    final last = row['last'];
+    if (prefix is! String ||
+        prefix.trim().isEmpty ||
+        row['year'] is! int ||
+        last is! int ||
+        last < 0 ||
+        last == 0x7fffffffffffffff) {
+      throw _invalid;
+    }
+  }
   final settings = manifest['settings'] as Map<String, dynamic>;
   final companies = {
     Record.originalCompany: settings['organization'] as String? ?? '',
@@ -235,7 +249,8 @@ Map<String, String> _validateManifest(Map<String, dynamic> manifest) {
   final codes = <String, String>{};
   for (final row in _rows(manifest, 'records')) {
     final label = labels[row['company_id'] ?? Record.originalCompany];
-    final localCode = row['code'] as String;
+    final localCode = row['code'];
+    if (localCode is! String || localCode.trim().isEmpty) throw _invalid;
     final code = labels.length > 1 && label != null
         ? '$label-$localCode'
         : localCode;
@@ -249,6 +264,8 @@ Map<String, String> _validateManifest(Map<String, dynamic> manifest) {
     }
     final type = defaultConfig.type(record.type);
     if (label == null ||
+        record.uuid.trim().isEmpty ||
+        record.title.trim().isEmpty ||
         type.id != record.type ||
         !type.statuses.any((s) => s.name == record.status) ||
         !defaultConfig.priorities.any((p) => p.name == record.priority) ||

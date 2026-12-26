@@ -81,6 +81,9 @@ abstract class Backend {
     String key,
     String value,
   ) => writeSetting(key, value);
+
+  /// Create the company and select it as one operation.
+  Future<void> createCompany(String generation, String id, String name);
   Future<int> nextProfileSeq(String generation, String prefix, int year) =>
       nextSeq(prefix, year);
   Future<void> commitRecords(

@@ -228,6 +228,8 @@ class RecordRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final repo = RepoScope.of(context);
     final type = repo.config.type(record.type);
+    final due = repo.deadline(record);
+    final late = repo.isOverdue(record);
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
       onTap: () => openDetail(context, record),
@@ -245,14 +247,20 @@ class RecordRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Tag(record.status, type.status(record.status).color),
-          if (repo.dueKey(record).length >= 10)
+          if (due != null)
             Text(
-              '${tr(context, repo.isOverdue(record) ? 'Po termínu' : 'Termín')}: ${formatDay(repo.dueKey(record), context)}',
+              '${tr(context, late ? 'Po termínu' : 'Termín')}: ${formatDay(due, context)}',
               style: TextStyle(
                 fontSize: 12,
-                color: repo.isOverdue(record)
-                    ? Theme.of(context).colorScheme.error
-                    : null,
+                color: late ? Theme.of(context).colorScheme.error : null,
+              ),
+            )
+          else if (record.due.isNotEmpty)
+            LText(
+              'Neplatný termín.',
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context).colorScheme.error,
               ),
             ),
         ],
@@ -268,7 +276,7 @@ class DeadlinesPage extends StatelessWidget {
     final repo = RepoScope.of(context);
     final rows =
         repo.records
-            .where((r) => repo.isOpen(r) && repo.dueKey(r).length >= 10)
+            .where((r) => repo.isOpen(r) && repo.deadline(r) != null)
             .toList()
           ..sort(repo.compareDue);
     return ListView(

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../core/config.dart';
+import '../data/date_validation.dart';
 import '../data/image_prep.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
@@ -65,11 +66,8 @@ Widget withRecordShortcuts(
 
 /// Nová fotka ve formuláři – zmenšuje se hned po přidání, uloží se s formulářem.
 class _Pending {
-  final String key;
-  final String name;
   PreparedPhoto? prepared;
   bool failed = false;
-  _Pending(this.key, this.name);
 }
 
 const _imageExt = [
@@ -126,6 +124,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
   bool _dirty = false;
   bool _saving = false;
   bool _dragging = false;
+  bool _titleRequired = false;
   String? _error;
   int _formKey = 0; // změnou se po vyčištění formuláře znovu sestaví pole
 
@@ -151,9 +150,6 @@ class _RecordFormPageState extends State<RecordFormPage> {
           (existing == null ? null : RecordDraft.from(existing)),
     );
     _dirty = widget.initialDraft != null;
-    for (final c in [_title, _location, _who, _desc, _note]) {
-      c.addListener(_markDirty);
-    }
   }
 
   void _fill(RecordDraft? r) {
@@ -170,6 +166,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
     _pending.clear();
     _removed.clear();
     _dirty = false;
+    _titleRequired = false;
     _error = null;
   }
 
@@ -198,11 +195,15 @@ class _RecordFormPageState extends State<RecordFormPage> {
   /* ---------------- fotky ---------------- */
 
   Future<void> _addFiles(Iterable<XFile> files) async {
+    if (!mounted || _saving || !ModalRoute.of(context)!.isCurrent) return;
+    // Reserve the entire batch before the first read. Removing a slow photo
+    // must not let Save move the rest of the batch to the next record.
+    final batch = <(_Pending, XFile, String)>[];
+    final available = Limits.photosPerRecord - _photoTotal;
     var skipped = 0;
     for (final file in files) {
-      if (!mounted || _saving) return;
       final name = file.name;
-      if (_photoTotal >= Limits.photosPerRecord) {
+      if (batch.length >= available) {
         _toast('Maximální počet fotek je ${Limits.photosPerRecord}.');
         break;
       }
@@ -211,30 +212,38 @@ class _RecordFormPageState extends State<RecordFormPage> {
         skipped++;
         continue;
       }
-      final p = _Pending(UniqueKey().toString(), name);
-      setState(() {
-        _pending.add(p);
-        _dirty = true;
-      });
+      batch.add((_Pending(), file, ext));
+    }
+    if (skipped > 0) _toast('Některé soubory nejsou obrázky a byly vynechány.');
+    if (batch.isEmpty) return;
+    setState(() {
+      _pending.addAll(batch.map((entry) => entry.$1));
+      _dirty = true;
+    });
+    for (final (p, file, ext) in batch) {
+      if (!mounted) return;
+      if (!_pending.contains(p)) continue;
       try {
-        final prepared = await preparePhoto(await file.readAsBytes());
-        if (!mounted) return;
+        final bytes = await file.readAsBytes();
+        if (!mounted || !_pending.contains(p)) continue;
+        final prepared = await preparePhoto(bytes);
+        if (!mounted || !_pending.contains(p)) continue;
         if (prepared == null) {
           _pending.remove(p);
           _toast(
             ext == 'heic' || ext == 'heif'
-                ? '$name: formát HEIC zatím neumím převést. Uložte fotku jako JPEG.'
-                : '$name: fotku nejde načíst.',
+                ? '${file.name}: formát HEIC zatím neumím převést. Uložte fotku jako JPEG.'
+                : '${file.name}: fotku nejde načíst.',
           );
         } else {
           p.prepared = prepared;
         }
       } catch (_) {
+        if (!mounted || !_pending.contains(p)) continue;
         p.failed = true;
       }
-      if (mounted) setState(() {});
+      setState(() {});
     }
-    if (skipped > 0) _toast('Některé soubory nejsou obrázky a byly vynechány.');
   }
 
   Future<void> _pickGallery() async {
@@ -260,7 +269,10 @@ class _RecordFormPageState extends State<RecordFormPage> {
     final route = ModalRoute.of(context)!;
     if (_saving || !route.isCurrent) return;
     if (_title.text.trim().isEmpty) {
-      setState(() => _error = 'Vyplňte název.');
+      setState(() {
+        _titleRequired = true;
+        _error = null;
+      });
       return;
     }
     if (_pending.any((p) => p.failed)) {
@@ -416,6 +428,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
         ),
         body: _lockedWhileSaving(
           DropTarget(
+            enable: !_saving && ModalRoute.of(context)!.isCurrent,
             onDragEntered: (_) => setState(() => _dragging = true),
             onDragExited: (_) => setState(() => _dragging = false),
             onDragDone: (d) {
@@ -437,15 +450,20 @@ class _RecordFormPageState extends State<RecordFormPage> {
                           identifier: 'pinwork.form.title',
                           child: TextField(
                             controller: _title,
+                            onChanged: (value) {
+                              _markDirty();
+                              if (_titleRequired && value.trim().isNotEmpty) {
+                                setState(() => _titleRequired = false);
+                              }
+                            },
                             enabled: !_saving,
                             maxLength: Limits.title,
                             textCapitalization: TextCapitalization.sentences,
                             decoration: InputDecoration(
                               labelText: tr(context, 'Název *'),
                               hintText: tr(context, type.titleHint),
-                              errorText:
-                                  _error != null && _title.text.trim().isEmpty
-                                  ? _error
+                              errorText: _titleRequired
+                                  ? tr(context, 'Vyplňte název.')
                                   : null,
                             ),
                           ),
@@ -483,11 +501,19 @@ class _RecordFormPageState extends State<RecordFormPage> {
                                 _dirty = true;
                               }),
                             );
+                            final validDue = isValidDue(
+                              _due,
+                              allowTime: type.id == 'task',
+                              checkLocalTime: false,
+                            );
                             final due = DateField(
                               label: 'Termín do',
-                              value: _due.split('T').first,
+                              value: validDue ? _due.split('T').first : _due,
                               onChanged: (v) => setState(() {
-                                _due = v.isNotEmpty && _due.contains('T')
+                                _due =
+                                    validDue &&
+                                        v.isNotEmpty &&
+                                        _due.length == 16
                                     ? v + _due.substring(10)
                                     : v;
                                 _dirty = true;
@@ -517,7 +543,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
                                   identifier: 'pinwork.form.due',
                                   child: due,
                                 ),
-                              if (type.id == 'task' && _due.isNotEmpty)
+                              if (type.id == 'task' && validDue)
                                 Semantics(
                                   identifier: 'pinwork.form.time',
                                   child: _timeField(context),
@@ -592,6 +618,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
                           identifier: 'pinwork.form.description',
                           child: TextField(
                             controller: _desc,
+                            onChanged: (_) => _markDirty(),
                             enabled: !_saving,
                             maxLength: Limits.description,
                             minLines: 3,
@@ -612,6 +639,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
                           identifier: 'pinwork.form.note',
                           child: TextField(
                             controller: _note,
+                            onChanged: (_) => _markDirty(),
                             enabled: !_saving,
                             maxLength: Limits.note,
                             minLines: 2,
@@ -627,10 +655,18 @@ class _RecordFormPageState extends State<RecordFormPage> {
                                 onPressed: () {
                                   final line = '${nowStamp()} – ';
                                   final t = _note.text.trimRight();
-                                  _note.text = t.isEmpty ? line : '$t\n$line';
+                                  final text = t.isEmpty ? line : '$t\n$line';
+                                  if (text.characters.length > Limits.note) {
+                                    _toast(
+                                      'V poznámce není místo pro datum a čas.',
+                                    );
+                                    return;
+                                  }
+                                  _note.text = text;
                                   _note.selection = TextSelection.collapsed(
                                     offset: _note.text.length,
                                   );
+                                  _markDirty();
                                 },
                               ),
                             ),
@@ -845,6 +881,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
       fieldViewBuilder: (context, ctrl, focus, onSubmit) => TextField(
         enabled: !_saving,
         controller: ctrl,
+        onChanged: (_) => _markDirty(),
         focusNode: focus,
         maxLength: maxLength,
         decoration: InputDecoration(

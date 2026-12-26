@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:typed_data';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +29,152 @@ RecordDraft task() =>
       ..title = 'Kontrola vrat';
 
 void main() {
+  for (final (language, settings, author) in [
+    ('cs', 'Nastavení', 'Autor'),
+    ('en', 'Settings', 'Author'),
+  ]) {
+    testWidgets('author contact in settings ($language)', (tester) async {
+      final repo = Repository(MemoryBackend(), defaultConfig);
+      await repo.init();
+      await repo.setLanguage(language);
+      await showApp(tester, repo);
+      await tester.tap(find.text(settings));
+      await tester.pumpAndSettle();
+      final contact = find.byWidgetPredicate(
+        (widget) =>
+            widget is SelectableText &&
+            widget.data == '$author · jiriproucil <j.proucil@gmail.com>',
+      );
+      await tester.ensureVisible(contact);
+      await tester.pumpAndSettle();
+      expect(contact.hitTestable(), findsOneWidget);
+    });
+  }
+
+  testWidgets(
+    'removing a slow photo does not move the rest into the next form',
+    (tester) async {
+      final repo = Repository(MemoryBackend(), defaultConfig);
+      await repo.init();
+      await showApp(tester, repo);
+      unawaited(
+        openForm(
+          tester.element(find.byType(HomePage)),
+          type: defaultConfig.type('task'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Kontrola vrat');
+      final first = _SlowPhoto('first.jpg');
+      final second = _SlowPhoto('second.jpg');
+      tester.widget<DropTarget>(find.byType(DropTarget)).onDragDone!(
+        DropDoneDetails(
+          files: [first, second],
+          localPosition: Offset.zero,
+          globalPosition: Offset.zero,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Odebrat fotku').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Uložit'));
+      await tester.pumpAndSettle();
+      expect(repo.records, isEmpty);
+      expect(find.text('Připravuji…'), findsOneWidget);
+      first.read.completeError(StateError('Read cancelled'));
+      await tester.pumpAndSettle();
+      second.read.completeError(StateError('Read failed'));
+      await tester.pumpAndSettle();
+      expect(find.text('Chyba'), findsOneWidget);
+      await tester.tap(find.byTooltip('Odebrat fotku'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Uložit'));
+      await tester.pumpAndSettle();
+      expect(repo.records.single.title, 'Kontrola vrat');
+      expect(repo.records.single.photos, isEmpty);
+      expect(find.text('Připravuji…'), findsNothing);
+    },
+  );
+
+  testWidgets('a full note cannot be made unsavable by inserting a timestamp', (
+    tester,
+  ) async {
+    final repo = Repository(MemoryBackend(), defaultConfig);
+    await repo.init();
+    final original = await repo.save(draft: task()..note = 'a' * Limits.note);
+    await showApp(tester, repo);
+    unawaited(
+      openForm(
+        tester.element(find.byType(HomePage)),
+        type: defaultConfig.type('task'),
+        existing: original,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final stamp = find.byIcon(Icons.more_time);
+    await tester.ensureVisible(stamp);
+    await tester.pumpAndSettle();
+    await tester.tap(stamp);
+    await tester.pumpAndSettle();
+    expect(find.text('V poznámce není místo pro datum a čas.'), findsOneWidget);
+    final note = tester.widget<TextField>(find.byType(TextField).last);
+    expect(note.controller!.text, original.note);
+    await tester.tap(find.text('Uložit'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RecordFormPage), findsNothing);
+    expect(repo.records.single.note, original.note);
+  });
+
+  testWidgets('correcting an empty title clears the required field message', (
+    tester,
+  ) async {
+    final repo = Repository(MemoryBackend(), defaultConfig);
+    await repo.init();
+    await showApp(tester, repo);
+    unawaited(
+      openForm(
+        tester.element(find.byType(HomePage)),
+        type: defaultConfig.type('task'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Uložit'));
+    await tester.pumpAndSettle();
+    expect(find.text('Vyplňte název.'), findsOneWidget);
+    await repo.setLanguage('en');
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a title.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'Kontrola vrat');
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a title.'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Discard changes'), findsOneWidget);
+  });
+
+  testWidgets('moving the cursor alone does not create unsaved changes', (
+    tester,
+  ) async {
+    final repo = Repository(MemoryBackend(), defaultConfig);
+    await repo.init();
+    final original = await repo.save(draft: task());
+    await showApp(tester, repo);
+    unawaited(
+      openForm(
+        tester.element(find.byType(HomePage)),
+        type: defaultConfig.type('task'),
+        existing: original,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextField).first);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Zahodit změny'), findsNothing);
+    expect(find.byType(RecordFormPage), findsNothing);
+  });
+
   testWidgets(
     'a failed preference write restores the selected language or appearance',
     (tester) async {
@@ -161,6 +309,14 @@ void main() {
       expect(pager.controller!.page, 0);
     },
   );
+}
+
+class _SlowPhoto extends DropItemFile {
+  _SlowPhoto(super.path);
+  final read = Completer<Uint8List>();
+
+  @override
+  Future<Uint8List> readAsBytes() => read.future;
 }
 
 class _FailPreferenceWrites extends MemoryBackend {

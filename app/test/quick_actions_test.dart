@@ -214,6 +214,87 @@ void main() {
   }, variant: _windows);
 
   testWidgets(
+    'pasting two commands cannot splice them into one title or code',
+    (t) async {
+      final repo = await _show(t);
+      final task = await repo.save(draft: _task('Door'));
+      await t.pumpAndSettle();
+      await _panel(t);
+      await _type(t, '/task First\n/idea Second');
+      await _key(t, LogicalKeyboardKey.enter);
+      expect(find.byType(RecordFormPage), findsNothing);
+      expect(
+        find.text('Zadejte jeden příkaz na jednom řádku.'),
+        findsOneWidget,
+      );
+      final splitCode = task.localCode.replaceFirst('-', '-\n');
+      await _type(t, '/done $splitCode');
+      await _key(t, LogicalKeyboardKey.enter);
+      expect(find.byType(RecordFormPage), findsNothing);
+      expect(repo.records.single.status, 'Čeká');
+    },
+    variant: _windows,
+  );
+
+  testWidgets(
+    'a clock tick keeps the company explicitly selected with arrows',
+    (t) async {
+      final repo = await _show(t);
+      await repo.addCompany('Sklad A');
+      await repo.addCompany('Sklad B');
+      await repo.selectCompany(Record.originalCompany);
+      await t.pumpAndSettle();
+      await _panel(t);
+      await _type(t, '/firma Sklad');
+      await _key(t, LogicalKeyboardKey.arrowDown);
+      await _key(t, LogicalKeyboardKey.arrowDown);
+      repo.refreshClock();
+      await t.pumpAndSettle();
+      await _key(t, LogicalKeyboardKey.enter);
+      expect(repo.organization, 'Sklad B');
+    },
+    variant: _windows,
+  );
+
+  testWidgets('a new overdue result keeps the previously selected record', (
+    t,
+  ) async {
+    final repo = await _show(t);
+    final original = await repo.save(draft: _task('Door')..due = '2020-03-01');
+    await t.pumpAndSettle();
+    await _panel(t);
+    await _type(t, '/overdue');
+    await repo.save(
+      draft: _task('Window')
+        ..due = '2020-03-02'
+        ..priority = 'Vysoká',
+    );
+    await t.pumpAndSettle();
+    await _key(t, LogicalKeyboardKey.enter);
+    expect(find.text('Úkol · ${original.code}'), findsOneWidget);
+  }, variant: _windows);
+
+  testWidgets('a missing selection is not replaced on the next clock tick', (
+    t,
+  ) async {
+    final repo = await _show(t);
+    final chosen = await repo.save(draft: _task('Door')..priority = 'Vysoká');
+    await repo.save(draft: _task('Window'));
+    await t.pumpAndSettle();
+    await _panel(t);
+    await _type(t, '/open');
+    await repo.delete(chosen);
+    await t.pumpAndSettle();
+    repo.refreshClock();
+    await t.pumpAndSettle();
+    await _key(t, LogicalKeyboardKey.enter);
+    expect(find.bySemanticsIdentifier('pinwork.quick.input'), findsOneWidget);
+    await _key(t, LogicalKeyboardKey.arrowDown);
+    await _key(t, LogicalKeyboardKey.enter);
+    expect(find.bySemanticsIdentifier('pinwork.detail.title'), findsOneWidget);
+  }, variant: _windows);
+
+  testWidgets(
     'company switch gives priority to the exact name and asks on ambiguity',
     (t) async {
       final repo = await _show(t);

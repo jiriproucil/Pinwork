@@ -17,6 +17,25 @@ bool get supportsDeadlineReminders =>
 const _channel = MethodChannel('cz.pinwork/deadlines');
 const _ledger = 'scheduledDeadlines';
 
+// Delivery history is a local cache. A malformed entry must not block
+// scheduling or cancellation, or cause valid entries to be delivered again.
+Map<String, int> _readLedger(String? value) {
+  if (value != null) {
+    try {
+      final entries = jsonDecode(value);
+      if (entries is Map<String, dynamic>) {
+        return {
+          for (final entry in entries.entries)
+            if (entry.value is int) entry.key: entry.value as int,
+        };
+      }
+    } on FormatException {
+      // Rebuild the cache from the OS queue and current records.
+    }
+  }
+  return {};
+}
+
 class DeadlineReminders {
   DeadlineReminders(this.repo, {this.clock = DateTime.now});
 
@@ -49,9 +68,7 @@ class DeadlineReminders {
   Future<void> _sync() async {
     final db = repo.backend;
     final previous = await db.readSetting(_ledger);
-    final accepted = previous == null
-        ? <String, int>{}
-        : Map<String, int>.from(jsonDecode(previous) as Map);
+    final accepted = _readLedger(previous);
     final enabled = await db.readSetting('deadlineReminders') != 'false';
     final now = clock();
     final today = DateTime(now.year, now.month, now.day);
@@ -64,8 +81,8 @@ class DeadlineReminders {
       final labels = companyLabels(companies, en ? 'en' : 'cs');
       for (final record in await db.loadRecords()) {
         if (record.deletedAt != null || !repo.isOpen(record)) continue;
-        final due = repo.dueKey(record);
-        if (due.length != 10 && due.length != 16) continue;
+        final due = repo.deadline(record);
+        if (due == null) continue;
         final timed = due.length == 16;
         final at = DateTime.tryParse(timed ? due : '${due}T09:00');
         if (at == null || at.isBefore(today)) continue;
@@ -138,8 +155,9 @@ class DeadlineReminders {
         debugPrint('Deadline reminder: ${error.code} ${error.message}');
       }
     }
-    if (!mapEquals(accepted, next)) {
-      await db.writeSetting(_ledger, jsonEncode(next));
+    final updated = jsonEncode(next);
+    if (updated != (previous ?? '{}')) {
+      await db.writeSetting(_ledger, updated);
     }
     repo.reminderIssue.value = !allowed
         ? 'Povolte oznámení pro Pinwork v nastavení systému.'

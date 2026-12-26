@@ -144,6 +144,14 @@ class SqliteBackend extends Backend
     await _writeSetting(tx, key, value);
   });
 
+  @override
+  Future<void> createCompany(String generation, String id, String name) =>
+      _db.transaction((tx) async {
+        await _verifyProfile(tx, generation);
+        await _writeSetting(tx, 'company:$id', name);
+        await _writeSetting(tx, 'activeCompany', id);
+      });
+
   Future<void> _writeSetting(
     DatabaseExecutor db,
     String key,

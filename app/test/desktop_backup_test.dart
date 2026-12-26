@@ -197,6 +197,9 @@ void main() {
       await repo.save(draft: draft);
       final generation = await db.profileGeneration();
       for (final (key, value) in [
+        ('title', null),
+        ('title', '  '),
+        ('uuid', ''),
         ('due', '2026-12-10T12:XX'),
         ('due', '2026-02-30'),
         ('assigned', '2026-02-29'),
@@ -233,6 +236,43 @@ void main() {
       await repo.restoreBackup(zip.path);
       expect(repo.records.single.due, draft.due);
       expect(repo.records.single.companyId, Record.originalCompany);
+    });
+
+    test('an unreadable counter cannot replace a restorable backup', () async {
+      await repo.save(draft: draft);
+      await db.createBackup(zip.path);
+      final original = await zip.readAsBytes();
+      final sql = await databaseFactoryFfi.openDatabase(
+        p.join(root.path, 'pinwork.db'),
+      );
+      // SQLite's INTEGER affinity permits a text value in a damaged profile.
+      await sql.update('sequences', {'last': 'unknown'});
+      await expectLater(
+        db.createBackup(zip.path),
+        throwsA(isA<FormatException>()),
+      );
+      expect(await zip.readAsBytes(), original);
+      await repo.restoreBackup(zip.path);
+      expect((await repo.save(draft: draft)).code, endsWith('-0002'));
+    });
+
+    test('invalid numbering in a ZIP leaves the profile intact', () async {
+      await db.createBackup(zip.path);
+      final saved = await repo.save(draft: draft);
+      final generation = await db.profileGeneration();
+      await changeZip((_, m) {
+        m['sequences'].add({
+          'prefix': defaultConfig.type('task').sequenceKey,
+          'year': saved.createdAt.toLocal().year,
+          'last': -2,
+        });
+      });
+      await expectLater(
+        repo.restoreBackup(zip.path),
+        throwsA(isA<FormatException>()),
+      );
+      expect(await db.profileGeneration(), generation);
+      expect((await db.loadRecords()).single.uuid, saved.uuid);
     });
 
     test('records missing a company fail full and partial export', () async {

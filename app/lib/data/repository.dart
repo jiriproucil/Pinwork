@@ -57,6 +57,27 @@ class Repository extends ChangeNotifier {
     }
   }
 
+  /// Check the selected revisions against storage just before copying or
+  /// exporting them. Edits in other windows don't change the profile token.
+  Future<void> verifyExportRecords(List<Record> records) async {
+    final stored = await backend.loadRecords();
+    await verifyProfile(records: records);
+    final revisions = {
+      for (final r in stored)
+        if (r.companyId == companyId && r.deletedAt == null)
+          r.uuid: r.updatedAt,
+    };
+    for (final record in records) {
+      final revision = revisions[record.uuid];
+      if (record.companyId != companyId ||
+          record.deletedAt != null ||
+          revision == null ||
+          !revision.isAtSameMomentAs(record.updatedAt)) {
+        throw const StorageConflict.record();
+      }
+    }
+  }
+
   Future<void> _writeSetting(String key, String value) =>
       backend.writeProfileSetting(_generation, key, value);
 
@@ -82,9 +103,9 @@ class Repository extends ChangeNotifier {
   Future<void> addCompany(String name) async {
     final clean = _companyName(name);
     final id = _uuid.v4();
-    await _writeSetting('company:$id', clean);
+    await backend.createCompany(_generation, id, clean);
     _companies[id] = clean;
-    await selectCompany(id);
+    _companyId = id;
     await _afterCommit();
   }
 
@@ -308,13 +329,20 @@ class Repository extends ChangeNotifier {
 
   bool isOpen(Record r) => !config.type(r.type).isFinal(r.status);
 
-  /// Nehotový záznam s pevným termínem, který už uplynul.
+  /// Older profiles can contain dates that DateTime.parse silently rolls
+  /// into the following month. Keep the original value available for repair.
+  String? deadline(Record r) {
+    final due = dueKey(r);
+    return isValidDue(due, allowTime: r.type == 'task', checkLocalTime: false)
+        ? due
+        : null;
+  }
+
+  /// Nehotový záznam s termínem, který už uplynul.
   bool isOverdue(Record r, [DateTime? at]) {
     if (!isOpen(r)) return false;
-    final due = dueKey(r);
-    if (!isValidDue(due, allowTime: r.type == 'task', checkLocalTime: false)) {
-      return false;
-    }
+    final due = deadline(r);
+    if (due == null) return false;
     final now = at ?? DateTime.now();
     if (due.length == 16) return now.isAfter(DateTime.parse(due));
     return due.compareTo(isoDay(now)) < 0;

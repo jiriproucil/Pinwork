@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/l10n.dart';
+import '../data/date_validation.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
 import '../data/workspace.dart';
@@ -30,26 +31,10 @@ Future<void> copyRecords(
   bool details = false,
 }) async {
   final workspace = Workspace(repo);
-  // Another window can edit or delete a record without refreshing this view.
-  final stored = await repo.backend.loadRecords();
-  await repo.verifyProfile(records: records);
+  await repo.verifyExportRecords(records);
   workspace.check(repo);
-  final current = {
-    for (final r in stored)
-      if (r.companyId == repo.companyId && r.deletedAt == null)
-        r.uuid: r.updatedAt,
-  };
-  if (records.any(
-    (r) =>
-        r.companyId != repo.companyId ||
-        r.deletedAt != null ||
-        r.updatedAt != current[r.uuid],
-  )) {
-    throw const StorageConflict.record();
-  }
   final now = DateTime.now();
   Map<String, Object?> entry(Record r) {
-    final deadline = repo.dueKey(r);
     return {
       'code': r.code,
       'localCode': r.localCode,
@@ -59,7 +44,7 @@ Future<void> copyRecords(
       'priority': r.priority,
       'location': r.location,
       'assignee': r.who,
-      'due': deadline.length >= 10 ? deadline : null,
+      'due': repo.deadline(r),
       'open': repo.isOpen(r),
       'overdue': repo.isOverdue(r, now),
       'photoCount': r.photos.length,
@@ -106,8 +91,8 @@ String nowStamp() => formatDate(DateTime.now());
 
 /// RRRR-MM-DD → „12. 11. 2026“.
 String formatDay(String iso, [BuildContext? context]) {
-  final d = DateTime.tryParse(iso);
-  if (d == null) return '';
+  if (!isValidDue(iso, allowTime: true, checkLocalTime: false)) return iso;
+  final d = DateTime.parse(iso);
   final day = context == null
       ? '${d.day}. ${d.month}. ${d.year}'
       : MaterialLocalizations.of(context).formatShortDate(d);
@@ -123,6 +108,9 @@ const urgentColor = Color(0xFFC62D1F);
 /// Štítek s pevným termínem: „do 15. 11. 2026“, po uplynutí červeně „po termínu …“.
 Widget? dueTag(BuildContext context, Repository repo, Record r) {
   if (r.due.isEmpty) return null;
+  if (repo.deadline(r) == null) {
+    return const Tag('Neplatný termín.', urgentColor);
+  }
   final late = repo.isOverdue(r);
   return Tag(
     '${tr(context, late ? 'po termínu' : 'do')} ${formatDay(r.due, context)}',
@@ -143,7 +131,7 @@ Widget? termTag(BuildContext context, Repository repo, Record r) {
 
 Future<DateTime?> pickDay(BuildContext context, String value) {
   final now = DateTime.now();
-  final initial = DateTime.tryParse(value) ?? now;
+  final initial = isValidDay(value) ? DateTime.parse(value) : now;
   final first = DateTime(now.year - 5);
   final last = DateTime(now.year + 10, 12, 31);
   return showDatePicker(
@@ -270,10 +258,15 @@ class _PhotoImageState extends State<PhotoImage> {
 
   @override
   Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
+    key: ValueKey((widget.photoUuid, widget.thumb)),
     future: _f,
     builder: (context, s) {
       if (s.data != null) {
-        return Image.memory(s.data!, fit: widget.fit, gaplessPlayback: true);
+        return Image.memory(
+          s.data!,
+          fit: widget.fit,
+          errorBuilder: (_, _, _) => const PhotoPlaceholder(),
+        );
       }
       return const PhotoPlaceholder();
     },

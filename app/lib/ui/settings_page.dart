@@ -416,6 +416,13 @@ class _SettingsPageState extends State<SettingsPage> {
                     title: LText(type.name),
                     subtitle: Text(repo.codePattern(type)),
                   ),
+                const SizedBox(height: 24),
+                const Divider(),
+                const SizedBox(height: 12),
+                SelectableText(
+                  '${tr(context, 'Autor')} · jiriproucil <j.proucil@gmail.com>',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               ],
             ),
           ),

@@ -88,6 +88,52 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a malformed saved date is not moved to another calendar day', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = MemoryBackend();
+    final repo = Repository(db, defaultConfig);
+    await repo.init();
+    final task = await repo.save(draft: _task(''));
+    const invalid = '2028-02-30';
+    await db.saveRecord(
+      Record.fromMap({...task.toMap(), 'due': invalid}),
+      const [],
+    );
+    final reopened = Repository(db, defaultConfig);
+    await reopened.init();
+    await tester.pumpWidget(PinworkApp(repo: reopened));
+    await tester.pumpAndSettle();
+    expect(find.text('Kontrola'), findsOneWidget);
+    expect(find.text('Neplatný termín.'), findsOneWidget);
+    await tester.tap(find.text('Termíny'));
+    await tester.pumpAndSettle();
+    expect(find.text('Žádné naplánované termíny.'), findsOneWidget);
+    expect(reopened.records.single.due, invalid);
+    expect(formatDay(invalid), invalid);
+    final context = tester.element(find.byType(DeadlinesPage));
+    openForm(
+      context,
+      type: reopened.config.type('task'),
+      existing: reopened.records.single,
+    );
+    await tester.pumpAndSettle();
+    final field = find.byType(DateField);
+    await tester.ensureVisible(field);
+    expect(find.text(invalid), findsOneWidget);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Uložit'));
+    await tester.pumpAndSettle();
+    expect(reopened.records.single.due, isoDay(DateTime.now()));
+  });
+
   for (final language in ['cs', 'en']) {
     testWidgets('schedule and task form show the full year in $language', (
       tester,
