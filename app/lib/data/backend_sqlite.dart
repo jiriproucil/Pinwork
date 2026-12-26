@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart'
     show sqfliteFfiInit, databaseFactoryFfi;
+import 'package:synchronized/synchronized.dart';
 import 'package:uuid/uuid.dart';
 
 import 'backend.dart';
@@ -24,16 +25,29 @@ class SqliteBackend implements Backend, BackupStorage {
 
   Future<void> close() => _db.close();
 
-  @override
-  Future<void> createBackup(String path) => DesktopBackup(_db, _photoDir).create(path);
+  // POSIX file locks exclude other processes, but not another handle in this
+  // isolate. Queue local callers before opening the cross-process lock file.
+  static final _backups = Lock();
+  static final _reminders = Lock();
 
   @override
-  Future<void> restoreBackup(String path) =>
-      withReminderLock(() => DesktopBackup(_db, _photoDir).restore(path));
+  Future<void> createBackup(String path) =>
+      _withBackupLock(() => DesktopBackup(_db, _photoDir).create(path));
 
   @override
-  Future<void> withReminderLock(Future<void> Function() action) async {
-    final file = File(p.join(_photoDir.parent.path, 'reminders.lock'));
+  Future<void> restoreBackup(String path) => _withBackupLock(
+    () => withReminderLock(() => DesktopBackup(_db, _photoDir).restore(path)),
+  );
+
+  Future<void> _withBackupLock(Future<void> Function() action) =>
+      _backups.synchronized(() => _withFileLock('backup.lock', action));
+
+  @override
+  Future<void> withReminderLock(Future<void> Function() action) =>
+      _reminders.synchronized(() => _withFileLock('reminders.lock', action));
+
+  Future<void> _withFileLock(String name, Future<void> Function() action) async {
+    final file = File(p.join(_photoDir.parent.path, name));
     final handle = await file.open(mode: FileMode.append);
     try {
       await handle.lock(FileLock.blockingExclusive);
@@ -78,9 +92,9 @@ class SqliteBackend implements Backend, BackupStorage {
   /// Verze schématu. Nová pole se přidávají jen migrací v [_migrate] – stávající data zůstanou.
   static const _schemaVersion = 4;
 
-  static Future<void> _createRecords(Database db, String table) async {
+  static Future<void> _createRecords(Database db) async {
     await db.execute('''
-    CREATE TABLE $table (
+    CREATE TABLE records (
       uuid TEXT PRIMARY KEY,
       company_id TEXT NOT NULL DEFAULT '${Record.originalCompany}',
       code TEXT NOT NULL,
@@ -118,12 +132,15 @@ class SqliteBackend implements Backend, BackupStorage {
     }
     if (from < 4) {
       await db.execute('PRAGMA defer_foreign_keys = ON');
-      await _createRecords(db, 'records_new');
-      final columns = (await db.rawQuery('PRAGMA table_info(records_new)'))
-          .map((row) => row['name'] as String).join(', ');
-      await db.execute('INSERT INTO records_new ($columns) SELECT $columns FROM records');
+      // Reinsert into the original parent table name so SQLite can resolve
+      // deferred references from photos before this upgrade commits.
+      await db.execute('CREATE TEMP TABLE saved_records AS SELECT * FROM records');
       await db.execute('DROP TABLE records');
-      await db.execute('ALTER TABLE records_new RENAME TO records');
+      await _createRecords(db);
+      final columns = (await db.rawQuery('PRAGMA table_info(records)'))
+          .map((row) => row['name'] as String).join(', ');
+      await db.execute('INSERT INTO records ($columns) SELECT $columns FROM saved_records');
+      await db.execute('DROP TABLE saved_records');
       await db.execute(_codeIndex);
       await seedCompanySequences(db);
     }
@@ -147,8 +164,9 @@ class SqliteBackend implements Backend, BackupStorage {
       p.join(base.path, 'pinwork.db'),
       options: OpenDatabaseOptions(
         version: _schemaVersion,
+        onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         onCreate: (db, v) async {
-          await _createRecords(db, 'records');
+          await _createRecords(db);
           await db.execute(_codeIndex);
           await db.execute('''
           CREATE TABLE photos (
@@ -215,14 +233,23 @@ class SqliteBackend implements Backend, BackupStorage {
     return next;
   });
 
+  // Only an existing UUID is an edit. A conflicting company/code must abort
+  // the transaction, including any earlier updates in a bulk save.
+  Future<void> _saveRecord(Transaction tx, Record record) async {
+    final row = record.toMap();
+    final updated = await tx.update(
+      'records',
+      row,
+      where: 'uuid = ?',
+      whereArgs: [record.uuid],
+    );
+    if (updated == 0) await tx.insert('records', row);
+  }
+
   @override
   Future<void> saveRecord(Record record, List<Photo> photos) =>
       _db.transaction((tx) async {
-        await tx.insert(
-          'records',
-          record.toMap(),
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
+        await _saveRecord(tx, record);
         for (final ph in photos) {
           await tx.insert(
             'photos',
@@ -235,11 +262,7 @@ class SqliteBackend implements Backend, BackupStorage {
   @override
   Future<void> saveRecords(List<Record> records) => _db.transaction((tx) async {
     for (final r in records) {
-      await tx.insert(
-        'records',
-        r.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      await _saveRecord(tx, r);
     }
   });
 

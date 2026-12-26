@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../core/l10n.dart';
 import '../data/backend.dart';
 import '../data/deadline_reminders.dart';
+import '../data/repository.dart';
 import 'common.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -21,6 +22,27 @@ class _SettingsPageState extends State<SettingsPage> {
   TextEditingController? name;
   bool saving = false;
   bool pickingBackup = false;
+  final languageField = GlobalKey<FormFieldState<String>>();
+  final appearanceField = GlobalKey<FormFieldState<String>>();
+
+  Future<void> _savePreference(
+    Future<void> Function() persist, {
+    GlobalKey<FormFieldState<String>>? field,
+  }) async {
+    if (saving) return;
+    setState(() => saving = true);
+    try {
+      await persist();
+    } catch (_) {
+      if (!mounted) return;
+      field?.currentState?.reset();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: LText('Nastavení se nepodařilo uložit.')),
+      );
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
 
   Future<void> _backup({required bool restore}) async {
     if (pickingBackup) return;
@@ -55,19 +77,18 @@ class _SettingsPageState extends State<SettingsPage> {
         if (path == null) return;
       }
       if (!mounted) return;
-      unawaited(
-        showDialog<void>(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => PopScope(
-            canPop: false,
-            child: AlertDialog(
-              title: LText(restore ? 'Obnovuji data…' : 'Vytvářím zálohu…'),
-              content: const LinearProgressIndicator(),
-            ),
+      final progress = DialogRoute<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: LText(restore ? 'Obnovuji data…' : 'Vytvářím zálohu…'),
+            content: const LinearProgressIndicator(),
           ),
         ),
       );
+      unawaited(navigator.push(progress));
       try {
         if (restore) {
           await repo.restoreBackup(path);
@@ -75,8 +96,9 @@ class _SettingsPageState extends State<SettingsPage> {
           await (repo.backend as BackupStorage).createBackup(path);
         }
       } finally {
-        navigator.pop();
+        if (progress.isActive) navigator.removeRoute(progress);
       }
+      if (!messenger.mounted) return;
       messenger.showSnackBar(
         SnackBar(
           content: LText(
@@ -86,6 +108,7 @@ class _SettingsPageState extends State<SettingsPage> {
       );
     } catch (error, stack) {
       debugPrint('Pinwork backup: $error\n$stack');
+      if (!messenger.mounted) return;
       messenger.showSnackBar(
         SnackBar(
           content: LText(
@@ -148,6 +171,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 const SizedBox(height: 20),
                 DropdownButtonFormField<String>(
+                  key: languageField,
                   initialValue: repo.language,
                   decoration: InputDecoration(
                     labelText: tr(context, 'Jazyk aplikace'),
@@ -158,25 +182,15 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                   onChanged: saving
                       ? null
-                      : (v) async {
-                          if (v == null) return;
-                          try {
-                            await repo.setLanguage(v);
-                          } catch (_) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: LText(
-                                    'Nastavení se nepodařilo uložit.',
-                                  ),
-                                ),
-                              );
-                            }
+                      : (v) {
+                          if (v != null) {
+                            _savePreference(() => repo.setLanguage(v), field: languageField);
                           }
                         },
                 ),
                 const SizedBox(height: 20),
                 DropdownButtonFormField<String>(
+                  key: appearanceField,
                   initialValue: repo.appearance,
                   decoration: InputDecoration(labelText: tr(context, 'Vzhled')),
                   items: [
@@ -192,20 +206,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                   onChanged: saving
                       ? null
-                      : (v) async {
-                          if (v == null) return;
-                          try {
-                            await repo.setAppearance(v);
-                          } catch (_) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: LText(
-                                    'Nastavení se nepodařilo uložit.',
-                                  ),
-                                ),
-                              );
-                            }
+                      : (v) {
+                          if (v != null) {
+                            _savePreference(() => repo.setAppearance(v), field: appearanceField);
                           }
                         },
                 ),
@@ -220,24 +223,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     value: repo.remindersEnabled,
                     onChanged: saving
                         ? null
-                        : (value) async {
-                            setState(() => saving = true);
-                            try {
-                              await repo.setRemindersEnabled(value);
-                            } catch (_) {
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: LText(
-                                      'Nastavení se nepodařilo uložit.',
-                                    ),
-                                  ),
-                                );
-                              }
-                            } finally {
-                              if (mounted) setState(() => saving = false);
-                            }
-                          },
+                        : (value) => _savePreference(() => repo.setRemindersEnabled(value)),
                   ),
                   ValueListenableBuilder<String?>(
                     valueListenable: repo.reminderIssue,
@@ -268,12 +254,14 @@ class _SettingsPageState extends State<SettingsPage> {
                                   ),
                                 );
                               }
-                            } catch (_) {
+                            } catch (error) {
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
+                                  SnackBar(
                                     content: LText(
-                                      'Nastavení se nepodařilo uložit.',
+                                      error is ValidationError
+                                          ? error.message
+                                          : 'Nastavení se nepodařilo uložit.',
                                     ),
                                   ),
                                 );

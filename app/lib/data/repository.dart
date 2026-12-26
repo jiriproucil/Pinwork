@@ -46,9 +46,17 @@ class Repository extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> addCompany(String name) async {
+  String _companyName(String name) {
     final clean = name.trim();
-    if (clean.isEmpty || clean.length > 80) throw ValidationError('Invalid company name');
+    if (clean.isEmpty) throw ValidationError('Zadejte název firmy.');
+    if (clean.length > 80) {
+      throw ValidationError('Název firmy může mít nejvýše 80 znaků.');
+    }
+    return clean;
+  }
+
+  Future<void> addCompany(String name) async {
+    final clean = _companyName(name);
     final id = _uuid.v4();
     await backend.writeSetting('company:$id', clean);
     _companies[id] = clean;
@@ -95,10 +103,7 @@ class Repository extends ChangeNotifier {
   List<Record> get records => List.unmodifiable(_records);
 
   Future<void> setOrganization(String name) async {
-    final clean = name.trim();
-    if (clean.length > 80) {
-      throw ValidationError('Název firmy může mít nejvýše 80 znaků.');
-    }
+    final clean = _companyName(name);
     final id = companyId;
     await backend.writeSetting(id == Record.originalCompany ? 'organization' : 'company:$id', clean);
     _companies[id] = clean;

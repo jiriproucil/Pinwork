@@ -16,6 +16,7 @@ void main() {
   late DeadlineReminders service;
   late bool allowed;
   late bool failPut;
+  late bool pendingUnavailable;
   final pending = <String, Map>{};
   final delivered = <Map>[];
 
@@ -30,6 +31,7 @@ void main() {
     await repo.init();
     allowed = true;
     failPut = false;
+    pendingUnavailable = false;
     pending.clear();
     delivered.clear();
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -37,7 +39,7 @@ void main() {
         case 'authorize':
           return allowed;
         case 'pending':
-          return pending.keys.toList();
+          return pendingUnavailable ? null : pending.keys.toList();
         case 'cancel':
           for (final id in call.arguments as List) {
             pending.remove(id);
@@ -120,6 +122,24 @@ void main() {
     );
     await repo.delete(a);
     expect(pending, isEmpty);
+  });
+
+  test('an unavailable queue leaves the ledger intact and retries on refresh', () async {
+    final first = await repo.save(draft: draft('2028-03-01'));
+    final ledger = await repo.backend.readSetting('scheduledDeadlines');
+    final id = pending.keys.single;
+    pendingUnavailable = true;
+    await repo.delete(first);
+    await repo.save(draft: draft('2028-02-29'));
+    expect(await repo.backend.readSetting('scheduledDeadlines'), ledger);
+    expect(pending.keys, [id]);
+    expect(delivered, isEmpty);
+    expect(repo.reminderIssue.value, isNotNull);
+    pendingUnavailable = false;
+    await service.refresh();
+    expect(pending, isEmpty);
+    expect(delivered, hasLength(1));
+    expect(repo.reminderIssue.value, isNull);
   });
 
   test('relative deadlines use the same local day as the schedule', () async {

@@ -135,6 +135,8 @@ const english = <String, String>{
   'Žádné naplánované termíny.': 'No scheduled deadlines.',
   'Vaše pracovní prostředí': 'Your workspace',
   'Název firmy': 'Company name',
+  'Zadejte název firmy.': 'Enter a company name.',
+  'Název firmy může mít nejvýše 80 znaků.': 'The company name can be up to 80 characters long.',
   'Jazyk aplikace': 'App language',
   'Uložit nastavení': 'Save settings',
   'Nastavení uloženo.': 'Settings saved.',

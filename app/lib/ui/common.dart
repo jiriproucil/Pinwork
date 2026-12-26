@@ -23,13 +23,10 @@ class RepoScope extends InheritedNotifier<Repository> {
 String formatDate(DateTime? d) {
   if (d == null) return '';
   final l = d.toLocal();
-  return '${l.day}. ${l.month}. ${l.year} ${l.hour}:${l.minute.toString().padLeft(2, '0')}';
+  return '${l.day}. ${l.month}. ${l.year} ${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
 }
 
-String nowStamp() {
-  final l = DateTime.now();
-  return '${l.day}. ${l.month}. ${l.year} ${l.hour}:${l.minute.toString().padLeft(2, '0')}';
-}
+String nowStamp() => formatDate(DateTime.now());
 
 /// RRRR-MM-DD → „12. 11. 2026“.
 String formatDay(String iso, [BuildContext? context]) {

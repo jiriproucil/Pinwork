@@ -35,48 +35,129 @@ void main() {
     expect(calls, [1, 2, 3]);
   }, skip: !Platform.isWindows);
 
-  test('Upgrading a v2 database retains company records and photos', () async {
-    final directory = await Directory.systemTemp.createTemp('pinwork-companies-');
-    addTearDown(() => directory.delete(recursive: true));
-    var backend = SqliteBackend(dataDirectory: directory);
-    var repo = Repository(backend, defaultConfig);
-    await repo.init();
-    await repo.setOrganization('Old company');
-    final draft = RecordDraft(type: 'task', status: 'Čeká', priority: 'Střední')
-      ..title = 'Original task';
-    final bytes = Uint8List.fromList([1, 2, 3]);
-    final original = await repo.save(draft: draft, newPhotos: [PreparedPhoto(bytes, bytes)]);
-    await backend.close();
-    final legacy = await databaseFactoryFfi.openDatabase('${directory.path}/pinwork.db');
-    await legacy.execute('DROP INDEX records_company_code');
-    await legacy.execute('CREATE UNIQUE INDEX legacy_code ON records(code)');
-    await legacy.execute('ALTER TABLE records DROP COLUMN company_id');
-    await legacy.setVersion(2);
-    await legacy.close();
+  for (final version in [1, 2]) {
+    test(
+      'Upgrading a v$version database retains company records and photos',
+      () async {
+        final directory = await Directory.systemTemp.createTemp(
+          'pinwork-companies-',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        var backend = SqliteBackend(dataDirectory: directory);
+        var repo = Repository(backend, defaultConfig);
+        await repo.init();
+        await repo.setOrganization('Old company');
+        final draft =
+            RecordDraft(type: 'task', status: 'Čeká', priority: 'Střední')
+              ..title = 'Original task'
+              ..who = 'Alex'
+              ..due = '2028-04-03';
+        final bytes = Uint8List.fromList([1, 2, 3]);
+        final original = await repo.save(
+          draft: draft,
+          newPhotos: [PreparedPhoto(bytes, bytes)],
+        );
+        await backend.close();
+        final legacy = await databaseFactoryFfi.openDatabase(
+          '${directory.path}/pinwork.db',
+        );
+        await legacy.execute('DROP INDEX records_company_code');
+        await legacy.execute(
+          'CREATE UNIQUE INDEX legacy_code ON records(code)',
+        );
+        await legacy.execute('ALTER TABLE records DROP COLUMN company_id');
+        if (version == 1) {
+          for (final column in ['who', 'due', 'assigned']) {
+            await legacy.execute('ALTER TABLE records DROP COLUMN $column');
+          }
+        }
+        await legacy.setVersion(version);
+        await legacy.close();
 
-    backend = SqliteBackend(dataDirectory: directory);
-    repo = Repository(backend, defaultConfig);
-    await repo.init();
-    expect(repo.organization, 'Old company');
-    final photoId = original.photos.single.uuid;
-    expect(await repo.photoBytes(photoId), bytes);
-    await repo.addCompany('New company');
-    expect(repo.records, isEmpty);
-    expect(await repo.photoBytes(photoId), isNull);
-    await expectLater(repo.delete(original), throwsStateError);
-    await repo.save(draft: draft..title = 'New task');
-    await backend.close();
+        backend = SqliteBackend(dataDirectory: directory);
+        repo = Repository(backend, defaultConfig);
+        await repo.init();
+        expect(repo.organization, 'Old company');
+        final migrated = await databaseFactoryFfi.openDatabase(
+          '${directory.path}/pinwork.db',
+        );
+        expect(
+          (await migrated.rawQuery('PRAGMA foreign_keys')).single.values.single,
+          1,
+        );
+        expect(await migrated.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+        expect(repo.records.single.who, version == 1 ? '' : draft.who);
+        expect(repo.records.single.due, version == 1 ? '' : draft.due);
+        expect(repo.records.single.assigned, isEmpty);
+        final photoId = original.photos.single.uuid;
+        expect(await repo.photoBytes(photoId), bytes);
+        await repo.addCompany('New company');
+        expect(repo.records, isEmpty);
+        expect(await repo.photoBytes(photoId), isNull);
+        await expectLater(repo.delete(original), throwsStateError);
+        await repo.save(draft: draft..title = 'New task');
+        await backend.close();
 
-    backend = SqliteBackend(dataDirectory: directory);
-    addTearDown(() => backend.close());
-    repo = Repository(backend, defaultConfig);
-    await repo.init();
-    expect(repo.organization, 'New company');
-    expect(repo.records.single.title, 'New task');
-    await repo.selectCompany(Record.originalCompany);
-    expect(repo.records.single.uuid, original.uuid);
-    expect(await repo.photoBytes(photoId, thumb: true), bytes);
-  }, skip: !(Platform.isWindows || Platform.isLinux));
+        backend = SqliteBackend(dataDirectory: directory);
+        addTearDown(() => backend.close());
+        repo = Repository(backend, defaultConfig);
+        await repo.init();
+        expect(repo.organization, 'New company');
+        expect(repo.records.single.title, 'New task');
+        await repo.selectCompany(Record.originalCompany);
+        expect(repo.records.single.uuid, original.uuid);
+        expect(await repo.photoBytes(photoId, thumb: true), bytes);
+      },
+      skip: !(Platform.isWindows || Platform.isLinux),
+    );
+  }
+
+  test(
+    'a code collision rolls back single and bulk writes and preserves photos',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'pinwork-collision-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final backend = SqliteBackend(dataDirectory: directory);
+      final repo = Repository(backend, defaultConfig);
+      await repo.init();
+      addTearDown(backend.close);
+      final draft = RecordDraft(
+        type: 'task',
+        status: 'Čeká',
+        priority: 'Střední',
+      )..title = 'Original';
+      final bytes = Uint8List.fromList([1, 2]);
+      final first = await repo.save(
+        draft: draft,
+        newPhotos: [PreparedPhoto(bytes, bytes)],
+      );
+      final second = await repo.save(draft: draft..title = 'Second');
+      final clash = Record.fromMap({
+        ...first.toMap(),
+        'code': second.localCode,
+      });
+      final another = Record.fromMap({...first.toMap(), 'uuid': 'new-id'});
+      final edit = Record.fromMap({...first.toMap(), 'title': 'Uncommitted'});
+      await expectLater(
+        backend.saveRecord(clash, []),
+        throwsA(isA<DatabaseException>()),
+      );
+      await expectLater(
+        backend.saveRecords([edit, another]),
+        throwsA(isA<DatabaseException>()),
+      );
+      final records = await backend.loadRecords();
+      expect(
+        {for (final r in records) r.uuid: r.title},
+        {first.uuid: 'Original', second.uuid: 'Second'},
+      );
+      expect((await backend.loadPhotos()).single.recordUuid, first.uuid);
+      expect(await backend.readPhoto(first.photos.single.uuid), bytes);
+    },
+    skip: !(Platform.isWindows || Platform.isLinux),
+  );
 
   test('A migrated company continues its old numbers, even across languages and deletion', () async {
     final directory = await Directory.systemTemp.createTemp('pinwork-codes-');

@@ -37,10 +37,10 @@ class DesktopBackup {
     try {
       final staged = p.join(temp.path, 'backup.zip');
       final photoPath = photos.path;
-      await db.transaction((tx) async {
+      final manifest = await db.transaction((tx) async {
         final records = await tx.query('records');
         final codes = records.map((row) => row['code']).toSet();
-        final manifest = {
+        return {
           'format': 'pinwork',
           // Older releases require globally unique codes when restoring a ZIP.
           'version': codes.length == records.length ? 1 : 2,
@@ -52,8 +52,10 @@ class DesktopBackup {
               (row['key'] as String).substring('setting:'.length): row['value'],
           },
         };
-        await Isolate.run(() => _writeZip(staged, photoPath, manifest));
       });
+      // Normal saves allocate fresh photo IDs. The backup lock keeps restore
+      // from reclaiming files referenced by this snapshot while ZIP is written.
+      await Isolate.run(() => _writeZip(staged, photoPath, manifest));
       if (Platform.isMacOS) {
         await const MethodChannel(
           'cz.pinwork/backups',
@@ -111,7 +113,7 @@ class DesktopBackup {
           keptIds.add(id);
         }
         await batch.commit(noResult: true);
-        if (manifest['version'] == 1) await seedCompanySequences(tx);
+        await seedCompanySequences(tx);
         if ((await tx.rawQuery('PRAGMA foreign_key_check(photos)'))
             .isNotEmpty) {
           throw _invalid;

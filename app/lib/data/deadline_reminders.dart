@@ -83,8 +83,12 @@ class DeadlineReminders {
       return;
     }
 
-    final pending = (await _channel.invokeListMethod<String>('pending'))!
-        .toSet();
+    final scheduled = await _channel.invokeListMethod<String>('pending');
+    if (scheduled == null) {
+      repo.reminderIssue.value = 'Upozornění se nepodařilo aktualizovat.';
+      return;
+    }
+    final pending = scheduled.toSet();
     final keep = {for (final r in wanted) r.id};
     final cancel = pending.difference(keep);
     if (cancel.isNotEmpty) {

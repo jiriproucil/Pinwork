@@ -128,12 +128,7 @@ class _ReportDialogState extends State<ReportDialog> {
                 CheckboxListTile(
                   secondary: SizedBox(
                     width: 48,
-                    child: FutureBuilder(
-                      future: repo.photoBytes(p.uuid, thumb: true),
-                      builder: (_, snap) => snap.data == null
-                          ? const Icon(Icons.photo_outlined)
-                          : Image.memory(snap.data!, fit: BoxFit.contain),
-                    ),
+                    child: PhotoImage(p.uuid, fit: BoxFit.contain),
                   ),
                   title: Text('${tr(context, 'Fotografie')} ${i + 1}'),
                   value: !omittedPhotos.contains(p.uuid),

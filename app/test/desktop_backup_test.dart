@@ -7,8 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:pinwork/core/config.dart';
 import 'package:pinwork/data/backend_sqlite.dart';
+import 'package:pinwork/data/desktop_backup.dart';
 import 'package:pinwork/data/models.dart';
 import 'package:pinwork/data/repository.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   test(
@@ -62,12 +64,17 @@ void main() {
       final archive = ZipDecoder().decodeBytes(valid, verify: true);
       final manifest = jsonDecode(
         utf8.decode(archive.findFile('pinwork.json')!.content),
-      );
+      ) as Map<String, dynamic>;
+      expect(manifest['version'], 2);
+      expect(original.localCode, second.localCode);
       expect(manifest['settings'], isNot(contains('scheduledDeadlines')));
       expect(archive.findFile('photos/$id.jpg')!.content, photo.full);
       // A database constraint failure occurs after staging the photo files.
-      manifest['records'].add(manifest['records'].first);
-      archive.add(ArchiveFile.string('pinwork.json', jsonEncode(manifest)));
+      final duplicate = {
+        ...manifest,
+        'records': [...manifest['records'], manifest['records'].first],
+      };
+      archive.add(ArchiveFile.string('pinwork.json', jsonEncode(duplicate)));
       await zip.writeAsBytes(ZipEncoder().encode(archive));
       await expectLater(target.restoreBackup(zip.path), throwsA(anything));
       expect(target.organization, 'Firma před obnovou');
@@ -80,6 +87,16 @@ void main() {
       expect((await localDb.loadRecords()).single.uuid, displaced.uuid);
 
       await zip.writeAsBytes(valid);
+      // Start a backup just before a restore that will remove its only photo.
+      final beforeRestore = File(p.join(root.path, 'before-restore.zip'));
+      await Future.wait([
+        localDb.createBackup(beforeRestore.path),
+        target.restoreBackup(zip.path),
+      ]);
+      final previous = ZipDecoder().decodeBytes(await beforeRestore.readAsBytes());
+      final displacedId = displaced.photos.single.uuid;
+      expect(previous.findFile('photos/$displacedId.jpg')!.content, photo.full);
+      expect(previous.findFile('photos/${displacedId}_t.jpg')!.content, photo.thumb);
       for (var attempt = 0; attempt < 2; attempt++) {
         await target.restoreBackup(zip.path);
         expect(target.companies.values, unorderedEquals(['Dílna', 'Sklad']));
@@ -99,11 +116,68 @@ void main() {
       expect(await localDb.readPhoto(displaced.photos.single.uuid), isNull);
       expect((await target.save(draft: draft)).code, 'Dílna-TASK-${original.createdAt.toLocal().year}-0002');
 
+      // Reconstruct a missing counter from records and preserve a higher
+      // reserved counter even if there is no corresponding record yet.
+      final year = original.createdAt.toLocal().year;
+      manifest['sequences'] = [
+        {'prefix': defaultConfig.type('task').sequenceFor(second.companyId), 'year': year, 'last': 7},
+      ];
+      archive.add(ArchiveFile.string('pinwork.json', jsonEncode(manifest)));
+      await zip.writeAsBytes(ZipEncoder().encode(archive));
+      await target.restoreBackup(zip.path);
+      expect((await target.save(draft: draft)).code, 'Sklad-TASK-$year-0008');
+      await target.selectCompany(Record.originalCompany);
+      expect((await target.save(draft: draft)).code, 'Dílna-TASK-$year-0002');
+
       // An incomplete source must not overwrite a previously saved backup.
+      await zip.writeAsBytes(valid);
       await db.discardPhotoFiles(id);
       await expectLater(db.createBackup(zip.path), throwsA(anything));
       expect(await zip.readAsBytes(), valid);
     },
     skip: !(Platform.isWindows || Platform.isLinux),
   );
+
+  test('the SQL snapshot ends before ZIP encoding and excludes later writes', () async {
+    final root = await Directory.systemTemp.createTemp('pinwork-snapshot-');
+    addTearDown(() => root.delete(recursive: true));
+    final backend = SqliteBackend(dataDirectory: root);
+    final repo = Repository(backend, defaultConfig);
+    await repo.init();
+    addTearDown(backend.close);
+    final draft = RecordDraft(type: 'task', status: 'Čeká', priority: 'Střední')
+      ..title = 'Before snapshot';
+    await repo.save(draft: draft);
+    final db = await databaseFactoryFfi.openDatabase(p.join(root.path, 'pinwork.db'));
+    final observed = _AfterTransaction(db, () async {
+      final stage = root.listSync().whereType<Directory>().singleWhere(
+        (dir) => p.basename(dir.path).startsWith('.pinwork-'),
+      );
+      expect(stage.listSync(), isEmpty);
+      await repo.save(draft: draft..title = 'After snapshot');
+    });
+    final zip = File(p.join(root.path, 'snapshot.zip'));
+    await DesktopBackup(observed, Directory(p.join(root.path, 'photos'))).create(zip.path);
+    expect(repo.records, hasLength(2));
+    final archive = ZipDecoder().decodeBytes(await zip.readAsBytes());
+    final manifest = jsonDecode(utf8.decode(archive.findFile('pinwork.json')!.content));
+    expect(manifest['version'], 1);
+    expect(manifest['records'].single['title'], 'Before snapshot');
+  }, skip: !(Platform.isWindows || Platform.isLinux));
+}
+
+class _AfterTransaction implements Database {
+  _AfterTransaction(this.db, this.afterCommit);
+  final Database db;
+  final Future<void> Function() afterCommit;
+
+  @override
+  Future<T> transaction<T>(Future<T> Function(Transaction) action, {bool? exclusive}) async {
+    final result = await db.transaction(action, exclusive: exclusive);
+    await afterCommit();
+    return result;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

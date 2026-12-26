@@ -150,6 +150,7 @@ void main() {
     final first = Repository(backend, defaultConfig);
     await first.init();
     await first.setOrganization('Example Ltd');
+    await expectLater(first.setOrganization('  '), throwsA(isA<ValidationError>()));
     await first.setLanguage('en');
     await first.setAppearance('dark');
     final second = Repository(backend, defaultConfig);

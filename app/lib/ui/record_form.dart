@@ -283,9 +283,9 @@ class _RecordFormPageState extends State<RecordFormPage> {
     final dirty = _dirty || _pending.isNotEmpty || _removed.isNotEmpty;
 
     return PopScope(
-      canPop: !dirty || _saving,
+      canPop: !dirty && !_saving,
       onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
+        if (didPop || _saving) return;
         if (await confirm(
           context,
           tr(context, 'Máte neuložené změny. Opravdu odejít?'),

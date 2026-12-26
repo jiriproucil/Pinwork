@@ -2,7 +2,8 @@ import 'package:sqflite/sqflite.dart';
 
 import '../core/config.dart';
 
-/// Older databases and v1 backups had one counter for all companies.
+/// Preserve reserved numbers and bring each counter up to the highest stored
+/// number, including soft-deleted records and codes in the other language.
 Future<void> seedCompanySequences(DatabaseExecutor db) async {
   final suffix = RegExp(r'-(\d{4})-(\d{4,})$');
   final types = {for (final t in defaultConfig.types) t.id: t};

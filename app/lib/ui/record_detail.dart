@@ -294,8 +294,27 @@ class _PhotoStrip extends StatefulWidget {
 }
 
 class _PhotoStripState extends State<_PhotoStrip> {
-  final _ctrl = PageController();
+  final _ctrl = PageController(keepPage: false);
   int _i = 0;
+
+  @override
+  void didUpdateWidget(_PhotoStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final photos = widget.photos;
+    if (identical(photos, oldWidget.photos)) return;
+    final visible = oldWidget.photos[_i].uuid;
+    final index = photos.indexWhere((p) => p.uuid == visible);
+    final next = index < 0 ? _i.clamp(0, photos.length - 1) : index;
+    if (next == _i) return;
+    _i = next;
+    final target = photos[next].uuid;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _ctrl.hasClients &&
+          next < widget.photos.length && widget.photos[next].uuid == target) {
+        _ctrl.jumpToPage(next);
+      }
+    });
+  }
 
   @override
   void dispose() {

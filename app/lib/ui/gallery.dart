@@ -100,12 +100,19 @@ class _GalleryState extends State<Gallery> with AutomaticKeepAliveClientMixin {
   });
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final repo = RepoScope.of(context);
+    if (_selected.isNotEmpty) {
+      _selected.retainAll(repo.ofType(type.id).map((r) => r.uuid));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     super.build(context);
     final repo = RepoScope.of(context);
     final all = repo.ofType(type.id);
-    // smazané záznamy z výběru vypadnou samy
-    _selected.removeWhere((id) => !all.any((r) => r.uuid == id));
     final list = _filtered(repo, all);
 
     return Column(
