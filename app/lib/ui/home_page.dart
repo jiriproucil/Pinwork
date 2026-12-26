@@ -6,6 +6,7 @@ import 'common.dart';
 import 'dashboard.dart';
 import 'gallery.dart';
 import 'record_form.dart';
+import 'report_dialog.dart';
 import 'settings_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -203,6 +204,27 @@ class _HomePageState extends State<HomePage> {
                           ],
                         ),
                       ),
+                      if (page != 3 &&
+                          !kIsWeb &&
+                          [
+                            TargetPlatform.windows,
+                            TargetPlatform.macOS,
+                            TargetPlatform.linux,
+                          ].contains(defaultTargetPlatform))
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.picture_as_pdf_outlined),
+                            label: const LText('PDF report'),
+                            onPressed: repo.records.isEmpty
+                                ? null
+                                : () => showDialog<void>(
+                                    context: context,
+                                    barrierDismissible: false,
+                                    builder: (_) => const ReportDialog(),
+                                  ),
+                          ),
+                        ),
                       if (wide && page != 3)
                         FilledButton.icon(
                           onPressed: create,

@@ -51,6 +51,13 @@ class Repository extends ChangeNotifier {
     notifyListeners();
   }
 
+  Set<String>? reportFields;
+
+  Future<void> saveReportFields(Set<String> fields) async {
+    await backend.writeSetting('reportFields', fields.join(','));
+    reportFields = fields;
+  }
+
   List<Record> get records => List.unmodifiable(_records);
 
   Future<void> setOrganization(String name) async {
@@ -76,6 +83,7 @@ class Repository extends ChangeNotifier {
     appearance = ['light', 'dark', 'system'].contains(savedAppearance)
         ? savedAppearance!
         : 'light';
+    reportFields = (await backend.readSetting('reportFields'))?.split(',').toSet();
     await _reload();
   }
 
