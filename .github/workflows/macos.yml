@@ -35,6 +35,9 @@ jobs:
         run: |
           fixture=$(base64 < integration_test/fixtures/windows-v1.zip | tr -d '\n')
           flutter test --no-pub -d macos --dart-define="WINDOWS_BACKUP=$fixture" integration_test/desktop_backup_test.dart
+      - name: Verify command shortcuts and SQLite updates in the macOS app
+        working-directory: app
+        run: flutter test --no-pub -d macos integration_test/quick_actions_test.dart
       - uses: actions/upload-artifact@v7
         with:
           path: dist/Pinwork-macOS.zip

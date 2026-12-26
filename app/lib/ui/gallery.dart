@@ -3,21 +3,11 @@ import '../core/l10n.dart';
 import 'package:flutter/material.dart';
 
 import '../core/config.dart';
+import '../core/search.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
 import 'common.dart';
 import 'record_detail.dart';
-
-String _norm(String s) {
-  const from = 'áčďéěíňóřšťúůýžäöü';
-  const to = 'acdeeinorstuuyzaou';
-  final b = StringBuffer();
-  for (final ch in s.toLowerCase().split('')) {
-    final i = from.indexOf(ch);
-    b.write(i < 0 ? ch : to[i]);
-  }
-  return b.toString();
-}
 
 enum SortBy { priority, term, newest, oldest, location }
 
@@ -60,16 +50,10 @@ class _GalleryState extends State<Gallery> with AutomaticKeepAliveClientMixin {
 
   List<Record> _filtered(Repository repo, List<Record> all) {
     final cfg = repo.config;
-    final q = _norm(_q.trim());
+    final q = normalizeSearch(_q.trim());
     final a = all.where((r) {
       if (_status != null && r.status != _status) return false;
-      if (q.isNotEmpty &&
-          !_norm(
-            '${r.code} ${r.title} ${r.location} ${r.description} ${r.note} ${r.who}',
-          ).contains(q)) {
-        return false;
-      }
-      return true;
+      return matchesSearch(r, q);
     }).toList();
     int pi(Record r) => cfg.priorityIndex(r.priority);
     int byCreated(Record x, Record y) => x.createdAt.compareTo(y.createdAt);
@@ -152,12 +136,15 @@ class _GalleryState extends State<Gallery> with AutomaticKeepAliveClientMixin {
                           childAspectRatio: 0.74,
                         ),
                     itemCount: list.length,
-                    itemBuilder: (c, i) => RecordCard(
-                      record: list[i],
-                      type: type,
-                      selected: _selected.contains(list[i].uuid),
-                      selecting: _selected.isNotEmpty,
-                      onToggle: () => _toggle(list[i]),
+                    itemBuilder: (c, i) => Semantics(
+                      identifier: 'pinwork.record.${list[i].uuid}',
+                      child: RecordCard(
+                        record: list[i],
+                        type: type,
+                        selected: _selected.contains(list[i].uuid),
+                        selecting: _selected.isNotEmpty,
+                        onToggle: () => _toggle(list[i]),
+                      ),
                     ),
                   ),
                 ),
@@ -198,16 +185,19 @@ class _GalleryState extends State<Gallery> with AutomaticKeepAliveClientMixin {
             spacing: 8,
             children: [
               Expanded(
-                child: TextField(
-                  decoration: InputDecoration(
-                    isDense: true,
-                    prefixIcon: Icon(Icons.search),
-                    hintText: tr(
-                      context,
-                      'Hledat (název, lokalita, popis, ID, kdo)',
+                child: Semantics(
+                  identifier: 'pinwork.gallery.search',
+                  child: TextField(
+                    decoration: InputDecoration(
+                      isDense: true,
+                      prefixIcon: Icon(Icons.search),
+                      hintText: tr(
+                        context,
+                        'Hledat (název, lokalita, popis, ID, kdo)',
+                      ),
                     ),
+                    onChanged: (v) => setState(() => _q = v),
                   ),
-                  onChanged: (v) => setState(() => _q = v),
                 ),
               ),
               PopupMenuButton<SortBy>(
@@ -519,6 +509,8 @@ class RecordCard extends StatelessWidget {
                       color: Colors.black45,
                       shape: const CircleBorder(),
                       child: Checkbox(
+                        semanticLabel:
+                            '${tr(context, 'Vybrat záznam')} ${r.code}',
                         value: selected,
                         onChanged: (_) => onToggle(),
                         side: const BorderSide(color: Colors.white, width: 2),

@@ -1,11 +1,87 @@
-import '../core/l10n.dart';
+import 'dart:convert';
 
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../core/l10n.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
+import '../data/workspace.dart';
+
+bool get _useCommand => defaultTargetPlatform == TargetPlatform.macOS;
+
+SingleActivator primaryShortcut(LogicalKeyboardKey key, {bool shift = false}) =>
+    SingleActivator(
+      key,
+      control: !_useCommand,
+      meta: _useCommand,
+      shift: shift,
+      includeRepeats: false,
+    );
+
+String shortcutLabel(String key) => _useCommand ? '⌘$key' : 'Ctrl+$key';
+
+/// Copy only explicit result fields. Never include file paths, device IDs,
+/// images, deleted records or notes from a whole list of search results.
+Future<void> copyRecords(
+  Repository repo,
+  List<Record> records, {
+  bool details = false,
+}) async {
+  final workspace = Workspace(repo);
+  // Another window can edit or delete a record without refreshing this view.
+  final stored = await repo.backend.loadRecords();
+  await repo.verifyProfile(records: records);
+  workspace.check(repo);
+  final current = {
+    for (final r in stored)
+      if (r.companyId == repo.companyId && r.deletedAt == null)
+        r.uuid: r.updatedAt,
+  };
+  if (records.any(
+    (r) =>
+        r.companyId != repo.companyId ||
+        r.deletedAt != null ||
+        r.updatedAt != current[r.uuid],
+  )) {
+    throw const StorageConflict.record();
+  }
+  final now = DateTime.now();
+  Map<String, Object?> entry(Record r) {
+    final deadline = repo.dueKey(r);
+    return {
+      'code': r.code,
+      'localCode': r.localCode,
+      'type': r.type,
+      'title': r.title,
+      'status': r.status,
+      'priority': r.priority,
+      'location': r.location,
+      'assignee': r.who,
+      'due': deadline.length >= 10 ? deadline : null,
+      'open': repo.isOpen(r),
+      'overdue': repo.isOverdue(r, now),
+      'photoCount': r.photos.length,
+      if (details) ...{
+        'description': r.description,
+        'notes': r.note,
+        'assigned': r.assigned,
+        'term': r.term,
+        'createdAt': r.createdAt.toIso8601String(),
+        'updatedAt': r.updatedAt.toIso8601String(),
+        'resolvedAt': r.resolvedAt?.toIso8601String(),
+      },
+    };
+  }
+
+  final text = const JsonEncoder.withIndent('  ').convert({
+    'company': repo.companyLabel(repo.companyId),
+    'count': records.length,
+    'records': records.map(entry).toList(),
+  });
+  await Clipboard.setData(ClipboardData(text: text));
+}
 
 /// Zpřístupní repozitář celé aplikaci a překreslí ji při změně dat.
 class RepoScope extends InheritedNotifier<Repository> {

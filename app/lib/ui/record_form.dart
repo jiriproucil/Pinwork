@@ -3,6 +3,7 @@ import '../core/l10n.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../core/config.dart';
@@ -13,17 +14,52 @@ import '../data/workspace.dart';
 import 'common.dart';
 
 /// Otevře formulář pro nový záznam daného typu nebo úpravu existujícího.
-Future<void> openForm(
+/// Po uložení návrhu nebo úpravy vrátí výsledný záznam.
+Future<Record?> openForm(
   BuildContext context, {
   required RecordType type,
   Record? existing,
+  RecordDraft? initialDraft,
 }) {
-  final workspace = Workspace(RepoScope.read(context));
-  return Navigator.of(context).push(
-    MaterialPageRoute(
-      builder: (_) =>
-          RecordFormPage(type: type, existing: existing, workspace: workspace),
-    ),
+  final form = RecordFormPage(
+    type: type,
+    existing: existing,
+    initialDraft: initialDraft,
+    workspace: Workspace(RepoScope.read(context)),
+  );
+  return Navigator.of(context)
+      .push(MaterialPageRoute<Record>(builder: (_) => form));
+}
+
+/// Oblast zůstává aktivní i po opuštění textového pole. Podržený Esc
+/// nesmí zavřít také další okno přes výchozí DismissIntent.
+Widget withRecordShortcuts(
+  BuildContext context, {
+  required bool enabled,
+  required Map<SingleActivator, VoidCallback> bindings,
+  required Widget child,
+}) {
+  final route = ModalRoute.of(context)!;
+  final shortcuts = {
+    ...bindings,
+    const SingleActivator(LogicalKeyboardKey.escape): () {
+      Navigator.maybePop(context);
+    },
+  };
+  return FocusScope(
+    autofocus: true,
+    onKeyEvent: (_, event) {
+      for (final entry in shortcuts.entries) {
+        if (entry.key.accepts(event, HardwareKeyboard.instance)) {
+          if (enabled && event is KeyDownEvent && route.isCurrent) {
+            entry.value();
+          }
+          return KeyEventResult.handled;
+        }
+      }
+      return KeyEventResult.ignored;
+    },
+    child: child,
   );
 }
 
@@ -52,13 +88,20 @@ const _imageExt = [
 class RecordFormPage extends StatefulWidget {
   final RecordType type;
   final Record? existing;
+  final RecordDraft? initialDraft;
   final Workspace workspace;
-  const RecordFormPage({
+  RecordFormPage({
     super.key,
     required this.type,
     required this.workspace,
     this.existing,
-  });
+    this.initialDraft,
+  }) {
+    if ((existing?.type ?? type.id) != type.id ||
+        (initialDraft?.type ?? type.id) != type.id) {
+      throw ArgumentError('The record and draft must match the form type.');
+    }
+  }
 
   @override
   State<RecordFormPage> createState() => _RecordFormPageState();
@@ -78,7 +121,6 @@ class _RecordFormPageState extends State<RecordFormPage> {
   String _due = '';
   String _assigned = '';
 
-  Record? _existing;
   final _pending = <_Pending>[];
   final _removed = <String>{};
   bool _dirty = false;
@@ -103,14 +145,18 @@ class _RecordFormPageState extends State<RecordFormPage> {
   @override
   void initState() {
     super.initState();
-    _existing = widget.existing;
-    _fill(_existing);
+    final existing = widget.existing;
+    _fill(
+      widget.initialDraft ??
+          (existing == null ? null : RecordDraft.from(existing)),
+    );
+    _dirty = widget.initialDraft != null;
     for (final c in [_title, _location, _who, _desc, _note]) {
       c.addListener(_markDirty);
     }
   }
 
-  void _fill(Record? r) {
+  void _fill(RecordDraft? r) {
     _title.text = r?.title ?? '';
     _desc.text = r?.description ?? '';
     _note.text = r?.note ?? '';
@@ -143,7 +189,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
     super.dispose();
   }
 
-  List<Photo> get _keptPhotos => (_existing?.photos ?? const <Photo>[])
+  List<Photo> get _keptPhotos => (widget.existing?.photos ?? const <Photo>[])
       .where((p) => !_removed.contains(p.uuid))
       .toList();
 
@@ -211,7 +257,8 @@ class _RecordFormPageState extends State<RecordFormPage> {
   /* ---------------- uložení ---------------- */
 
   Future<void> _save() async {
-    if (_saving) return;
+    final route = ModalRoute.of(context)!;
+    if (_saving || !route.isCurrent) return;
     if (_title.text.trim().isEmpty) {
       setState(() => _error = 'Vyplňte název.');
       return;
@@ -226,13 +273,13 @@ class _RecordFormPageState extends State<RecordFormPage> {
       _toast('Počkejte, fotky se ještě připravují…');
       return;
     }
-    FocusScope.of(context).unfocus();
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus is! FocusScopeNode) focus?.unfocus();
     setState(() {
       _saving = true;
       _error = null;
     });
     final repo = RepoScope.read(context);
-    final wasNew = _existing == null;
     try {
       widget.workspace.check(repo);
       final draft =
@@ -246,7 +293,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
             ..description = _desc.text
             ..note = _note.text;
       final saved = await repo.save(
-        existing: _existing,
+        existing: widget.existing,
         draft: draft,
         newPhotos: [
           for (final p in _pending)
@@ -254,14 +301,13 @@ class _RecordFormPageState extends State<RecordFormPage> {
         ],
         removedPhotos: _removed,
       );
-      if (!mounted) return;
+      if (!mounted || !route.isActive) return;
       final message = repo.reloadIssue == null
           ? '${tr(context, 'Uloženo')} ${saved.code}'
           : tr(context, repo.reloadIssue!);
-      if (wasNew) {
+      if (widget.existing == null && widget.initialDraft == null) {
         // formulář se vyčistí pro další zápis
         setState(() {
-          _existing = null;
           _fill(null);
           _formKey++;
         });
@@ -277,9 +323,17 @@ class _RecordFormPageState extends State<RecordFormPage> {
             ),
           );
       } else {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(message)));
+        final messenger = ScaffoldMessenger.of(context);
+        final result = widget.workspace.matches(repo) ? saved : null;
+        if (route.isCurrent) {
+          Navigator.pop(context, result);
+        } else {
+          Navigator.of(context).removeRoute(route, result);
+        }
+        // The returning detail shows the saved code above the modal barrier.
+        if (repo.reloadIssue != null || result == null) {
+          messenger.showSnackBar(SnackBar(content: Text(message)));
+        }
       }
     } on ValidationError catch (e) {
       if (mounted) _showSaveError(e.message);
@@ -308,51 +362,54 @@ class _RecordFormPageState extends State<RecordFormPage> {
 
   @override
   Widget build(BuildContext context) {
-    final cfg = RepoScope.of(context).config;
-    final e = _existing;
+    final repo = RepoScope.of(context);
+    final cfg = repo.config;
+    final e = widget.existing;
     final dirty = _dirty || _pending.isNotEmpty || _removed.isNotEmpty;
 
-    return PopScope(
+    final form = PopScope<Record>(
       canPop: !dirty && !_saving,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop || _saving) return;
-        if (await confirm(
+        final route = ModalRoute.of(context)!;
+        if (!route.isCurrent) return;
+        final discard = await confirm(
           context,
           tr(context, 'Máte neuložené změny. Opravdu odejít?'),
           'Zahodit změny',
           danger: true,
-        )) {
-          if (context.mounted) {
-            setState(() {
-              _dirty = false;
-              _pending.clear();
-              _removed.clear();
-            });
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (context.mounted) Navigator.pop(context);
-            });
-          }
+        );
+        if (discard && context.mounted && route.isCurrent && !_saving) {
+          Navigator.pop(context);
         }
       },
       child: Scaffold(
         appBar: AppBar(
           title: Text(
-            e == null
+            e != null
+                ? '${tr(context, 'Úprava')} · ${e.code}'
+                : widget.initialDraft == null
                 ? tr(context, type.newLabel)
-                : '${tr(context, 'Úprava')} · ${e.code}',
+                : '${tr(context, type.newLabel)} · ${repo.companyLabel(widget.workspace.companyId)}',
           ),
           actions: [
             Padding(
               padding: const EdgeInsets.only(right: 12),
-              child: FilledButton.icon(
-                onPressed: _saving ? null : _save,
-                icon: _saving
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.check),
-                label: LText(_saving ? 'Ukládám…' : 'Uložit'),
+              child: Semantics(
+                identifier: 'pinwork.form.save',
+                child: Tooltip(
+                  message: shortcutLabel('S'),
+                  child: FilledButton.icon(
+                    onPressed: _saving ? null : _save,
+                    icon: _saving
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.check),
+                    label: LText(_saving ? 'Ukládám…' : 'Uložit'),
+                  ),
+                ),
               ),
             ),
           ],
@@ -376,22 +433,28 @@ class _RecordFormPageState extends State<RecordFormPage> {
                       children: [
                         _photosSection(context),
                         const SizedBox(height: 20),
-                        TextField(
-                          controller: _title,
-                          enabled: !_saving,
-                          maxLength: Limits.title,
-                          textCapitalization: TextCapitalization.sentences,
-                          decoration: InputDecoration(
-                            labelText: tr(context, 'Název *'),
-                            hintText: tr(context, type.titleHint),
-                            errorText:
-                                _error != null && _title.text.trim().isEmpty
-                                ? _error
-                                : null,
+                        Semantics(
+                          identifier: 'pinwork.form.title',
+                          child: TextField(
+                            controller: _title,
+                            enabled: !_saving,
+                            maxLength: Limits.title,
+                            textCapitalization: TextCapitalization.sentences,
+                            decoration: InputDecoration(
+                              labelText: tr(context, 'Název *'),
+                              hintText: tr(context, type.titleHint),
+                              errorText:
+                                  _error != null && _title.text.trim().isEmpty
+                                  ? _error
+                                  : null,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 8),
-                        _locationField(context),
+                        Semantics(
+                          identifier: 'pinwork.form.location',
+                          child: _locationField(context),
+                        ),
                         const SizedBox(height: 16),
                         LayoutBuilder(
                           builder: (c, box) {
@@ -432,15 +495,38 @@ class _RecordFormPageState extends State<RecordFormPage> {
                             );
                             // pole podle typu záznamu, po dvou vedle sebe
                             final fields = <Widget>[
-                              status,
-                              if (type.has(RecordField.who)) _whoField(context),
+                              Semantics(
+                                identifier: 'pinwork.form.status',
+                                child: status,
+                              ),
+                              if (type.has(RecordField.who))
+                                Semantics(
+                                  identifier: 'pinwork.form.who',
+                                  child: _whoField(context),
+                                ),
                               if (type.has(RecordField.term))
-                                _repairDeadline(context, cfg.termNames)
+                                Semantics(
+                                  identifier: 'pinwork.form.term',
+                                  child: _repairDeadline(
+                                    context,
+                                    cfg.termNames,
+                                  ),
+                                )
                               else if (type.has(RecordField.due))
-                                due,
+                                Semantics(
+                                  identifier: 'pinwork.form.due',
+                                  child: due,
+                                ),
                               if (type.id == 'task' && _due.isNotEmpty)
-                                _timeField(context),
-                              if (type.has(RecordField.assigned)) assigned,
+                                Semantics(
+                                  identifier: 'pinwork.form.time',
+                                  child: _timeField(context),
+                                ),
+                              if (type.has(RecordField.assigned))
+                                Semantics(
+                                  identifier: 'pinwork.form.assigned',
+                                  child: assigned,
+                                ),
                             ];
                             if (box.maxWidth < 520) {
                               return Column(spacing: 16, children: fields);
@@ -467,77 +553,86 @@ class _RecordFormPageState extends State<RecordFormPage> {
                           },
                         ),
                         const SizedBox(height: 16),
-                        DropdownButtonFormField<String>(
-                          initialValue: _priority,
-                          isExpanded: true,
-                          decoration: InputDecoration(
-                            labelText: tr(context, 'Priorita'),
-                          ),
-                          items: [
-                            for (final priority in cfg.priorities)
-                              DropdownMenuItem(
-                                value: priority.name,
-                                child: Row(
-                                  spacing: 8,
-                                  children: [
-                                    Icon(
-                                      Icons.circle,
-                                      size: 12,
-                                      color: priority.color,
-                                    ),
-                                    LText(priority.name),
-                                  ],
+                        Semantics(
+                          identifier: 'pinwork.form.priority',
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _priority,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: tr(context, 'Priorita'),
+                            ),
+                            items: [
+                              for (final priority in cfg.priorities)
+                                DropdownMenuItem(
+                                  value: priority.name,
+                                  child: Row(
+                                    spacing: 8,
+                                    children: [
+                                      Icon(
+                                        Icons.circle,
+                                        size: 12,
+                                        color: priority.color,
+                                      ),
+                                      LText(priority.name),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                          ],
-                          onChanged: (value) {
-                            if (value == null || value == _priority) return;
-                            setState(() {
-                              _priority = value;
-                              _dirty = true;
-                            });
-                          },
+                            ],
+                            onChanged: (value) {
+                              if (value == null || value == _priority) return;
+                              setState(() {
+                                _priority = value;
+                                _dirty = true;
+                              });
+                            },
+                          ),
                         ),
                         const SizedBox(height: 20),
-                        TextField(
-                          controller: _desc,
-                          enabled: !_saving,
-                          maxLength: Limits.description,
-                          minLines: 3,
-                          maxLines: 10,
-                          textCapitalization: TextCapitalization.sentences,
-                          decoration: InputDecoration(
-                            labelText: tr(context, 'Popis'),
-                            alignLabelWithHint: true,
-                            hintText: tr(
-                              context,
-                              'Co přesně je špatně, co je potřeba udělat, materiál…',
+                        Semantics(
+                          identifier: 'pinwork.form.description',
+                          child: TextField(
+                            controller: _desc,
+                            enabled: !_saving,
+                            maxLength: Limits.description,
+                            minLines: 3,
+                            maxLines: 10,
+                            textCapitalization: TextCapitalization.sentences,
+                            decoration: InputDecoration(
+                              labelText: tr(context, 'Popis'),
+                              alignLabelWithHint: true,
+                              hintText: tr(
+                                context,
+                                'Co přesně je špatně, co je potřeba udělat, materiál…',
+                              ),
                             ),
                           ),
                         ),
                         const SizedBox(height: 8),
-                        TextField(
-                          controller: _note,
-                          enabled: !_saving,
-                          maxLength: Limits.note,
-                          minLines: 2,
-                          maxLines: 10,
-                          textCapitalization: TextCapitalization.sentences,
-                          decoration: InputDecoration(
-                            labelText: tr(context, 'Poznámka'),
-                            alignLabelWithHint: true,
-                            hintText: tr(context, 'Průběh, domluva…'),
-                            suffixIcon: IconButton(
-                              tooltip: tr(context, 'Vložit datum a čas'),
-                              icon: const Icon(Icons.more_time),
-                              onPressed: () {
-                                final line = '${nowStamp()} – ';
-                                final t = _note.text.trimRight();
-                                _note.text = t.isEmpty ? line : '$t\n$line';
-                                _note.selection = TextSelection.collapsed(
-                                  offset: _note.text.length,
-                                );
-                              },
+                        Semantics(
+                          identifier: 'pinwork.form.note',
+                          child: TextField(
+                            controller: _note,
+                            enabled: !_saving,
+                            maxLength: Limits.note,
+                            minLines: 2,
+                            maxLines: 10,
+                            textCapitalization: TextCapitalization.sentences,
+                            decoration: InputDecoration(
+                              labelText: tr(context, 'Poznámka'),
+                              alignLabelWithHint: true,
+                              hintText: tr(context, 'Průběh, domluva…'),
+                              suffixIcon: IconButton(
+                                tooltip: tr(context, 'Vložit datum a čas'),
+                                icon: const Icon(Icons.more_time),
+                                onPressed: () {
+                                  final line = '${nowStamp()} – ';
+                                  final t = _note.text.trimRight();
+                                  _note.text = t.isEmpty ? line : '$t\n$line';
+                                  _note.selection = TextSelection.collapsed(
+                                    offset: _note.text.length,
+                                  );
+                                },
+                              ),
                             ),
                           ),
                         ),
@@ -596,6 +691,12 @@ class _RecordFormPageState extends State<RecordFormPage> {
           ),
         ),
       ),
+    );
+    return withRecordShortcuts(
+      context,
+      enabled: !_saving,
+      bindings: {primaryShortcut(LogicalKeyboardKey.keyS): _save},
+      child: form,
     );
   }
 
@@ -821,10 +922,13 @@ class _RecordFormPageState extends State<RecordFormPage> {
     final buttons = [
       if (_hasCamera)
         addButton(Icons.photo_camera_outlined, 'Vyfotit', _pickCamera),
-      addButton(
-        Icons.photo_library_outlined,
-        _isDesktop ? 'Vybrat soubory' : 'Vybrat z galerie',
-        _pickGallery,
+      Semantics(
+        identifier: 'pinwork.form.photos',
+        child: addButton(
+          Icons.photo_library_outlined,
+          _isDesktop ? 'Vybrat soubory' : 'Vybrat z galerie',
+          _pickGallery,
+        ),
       ),
     ];
 

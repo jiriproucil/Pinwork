@@ -40,6 +40,43 @@ class LText extends StatelessWidget {
 }
 
 const english = <String, String>{
+  'Aktivní firma': 'Active company',
+  'Přepnout firmu': 'Switch company',
+  'Firma nenalezena.': 'Company not found.',
+  'Vyberte firmu šipkami nebo kliknutím.':
+      'Use the arrow keys or click to select a company.',
+  'Vybrat záznam': 'Select record',
+  'Hledání a příkazy': 'Search and commands',
+  'Kód, text nebo příkaz začínající /': 'Code, text or a command starting with /',
+  'Příkazy': 'Commands',
+  'Šipky pro výběr · Enter otevře · Esc zavře':
+      'Arrows to select · Enter to open · Esc to close',
+  'Pro zobrazení všech příkazů zadejte /.': 'Type / to show all commands.',
+  'Například /hotovo UKOL-2026-0042': 'Example /done TASK-2026-0042',
+  'Například /napad Lavička | lokalita=Zahrada':
+      'Example /idea Bench | location=Garden',
+  'Například /zavada Rozbitý zámek | lokalita=Sklad':
+      'Example /issue Broken lock | location=Warehouse',
+  'Dokončit podle kódu': 'Mark as done by code',
+  'Zadejte přesný kód záznamu v aktivní firmě.':
+      'Enter the exact record code in the active company.',
+  'Záznam je už uzavřený.': 'This record is already closed.',
+  'Neznámý příkaz. Pro nabídku zadejte /.':
+      'Unknown command. Type / to show commands.',
+  'Enter otevře návrh. Uložení potvrďte ve formuláři.':
+      'Press Enter to review the draft, then save it in the form.',
+  'Například /ukol Kontrola vrat | kdo=Jana | priorita=vysoka':
+      'Example /task Check gate | assignee=Jane | priority=high',
+  'Kopírovat výsledky jako JSON': 'Copy results as JSON',
+  'Kopírovat záznam': 'Copy record',
+  'Zkopírováno': 'Copied',
+  'Kopírování se nezdařilo.': 'Could not copy to the clipboard.',
+  'Za oddělovačem | zadejte pole=hodnota.':
+      'Enter field=value after each | separator.',
+  'Neznámé pole příkazu.': 'Unknown command field.',
+  'Každé pole zadejte jen jednou.': 'Enter each field only once.',
+  'Tento typ záznamu zadané pole nepodporuje.':
+      'This field is not supported for this record type.',
   'Nepodařilo se otevřít databázi.': 'Could not open the database.',
   'Vybrat soubory': 'Choose files',
   'Vybrat z galerie': 'Choose from gallery',
@@ -250,6 +287,7 @@ const english = <String, String>{
   'Čas termínu (volitelné)': 'Due time (optional)',
   'Vymazat čas': 'Clear time',
   'Kdo': 'Assignee',
+  'Kdo:': 'Assignee:',
   'Popis': 'Description',
   'Poznámka': 'Notes',
   'Historie': 'History',

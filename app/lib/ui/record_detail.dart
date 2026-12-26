@@ -1,6 +1,7 @@
 import '../core/l10n.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/config.dart';
 import '../data/models.dart';
@@ -9,7 +10,11 @@ import 'common.dart';
 import 'record_form.dart';
 
 /// Otevře detail jako „okno v okně“, které se plynule zvětší z karty v galerii.
-void openDetail(BuildContext cardContext, Record record) {
+void openDetail(
+  BuildContext cardContext,
+  Record record, {
+  bool justSaved = false,
+}) {
   final box = cardContext.findRenderObject() as RenderBox?;
   final from = box != null && box.hasSize
       ? box.localToGlobal(Offset.zero) & box.size
@@ -22,18 +27,24 @@ void openDetail(BuildContext cardContext, Record record) {
       barrierColor: Colors.black54,
       transitionDuration: const Duration(milliseconds: 340),
       reverseTransitionDuration: const Duration(milliseconds: 260),
-      pageBuilder: (c, anim, _) =>
-          _DetailOverlay(uuid: record.uuid, from: from, animation: anim),
+      pageBuilder: (c, anim, _) => _DetailOverlay(
+        uuid: record.uuid,
+        from: from,
+        animation: anim,
+        justSaved: justSaved,
+      ),
     ),
   );
 }
 
 class _DetailOverlay extends StatelessWidget {
   final String uuid;
+  final bool justSaved;
   final Rect? from;
   final Animation<double> animation;
   const _DetailOverlay({
     required this.uuid,
+    required this.justSaved,
     required this.from,
     required this.animation,
   });
@@ -92,7 +103,7 @@ class _DetailOverlay extends StatelessWidget {
               ],
             );
           },
-          child: _DetailContent(uuid: uuid),
+          child: _DetailContent(uuid: uuid, justSaved: justSaved),
         );
       },
     );
@@ -101,7 +112,8 @@ class _DetailOverlay extends StatelessWidget {
 
 class _DetailContent extends StatefulWidget {
   final String uuid;
-  const _DetailContent({required this.uuid});
+  final bool justSaved;
+  const _DetailContent({required this.uuid, required this.justSaved});
 
   @override
   State<_DetailContent> createState() => _DetailContentState();
@@ -109,6 +121,7 @@ class _DetailContent extends StatefulWidget {
 
 class _DetailContentState extends State<_DetailContent> {
   bool _deleting = false;
+  late String? _feedback = widget.justSaved ? 'Uloženo' : null;
 
   Future<void> _delete(Repository repo, Record record) async {
     if (_deleting) return;
@@ -173,8 +186,32 @@ class _DetailContentState extends State<_DetailContent> {
     final st = type.status(r.status);
     final theme = Theme.of(context);
     final muted = theme.colorScheme.outline;
+    final route = ModalRoute.of(context)!;
 
-    return Column(
+    void edit() async {
+      if (_deleting || !route.isCurrent) return;
+      final saved = await openForm(context, type: type, existing: r);
+      if (mounted && saved != null) setState(() => _feedback = 'Uloženo');
+    }
+
+    void copy() async {
+      if (_deleting || !route.isCurrent) return;
+      String message;
+      try {
+        await copyRecords(repo, [r], details: true);
+        message = 'Zkopírováno';
+      } on StorageConflict catch (error) {
+        message = error.message;
+      } catch (_) {
+        message = 'Kopírování se nezdařilo.';
+      }
+      if (mounted) setState(() => _feedback = message);
+    }
+
+    final feedback = _feedback == 'Uloženo' && repo.reloadIssue != null
+        ? repo.reloadIssue
+        : _feedback;
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(height: 6, color: prio.color),
@@ -185,23 +222,54 @@ class _DetailContentState extends State<_DetailContent> {
               Icon(type.icon, size: 20, color: muted),
               const SizedBox(width: 8),
               Expanded(
-                child: SelectableText(
-                  '${tr(context, type.singular)} · ${r.code}',
-                  style: TextStyle(
-                    color: muted,
-                    fontFamily: 'monospace',
-                    fontSize: 13,
+                child: Semantics(
+                  identifier: 'pinwork.detail.code',
+                  liveRegion: true,
+                  child: SelectableText(
+                    feedback == 'Uloženo' || feedback == 'Zkopírováno'
+                        ? '${tr(context, feedback!)} ${r.code} · ${tr(context, type.singular)}'
+                        : '${tr(context, type.singular)} · ${r.code}',
+                    style: TextStyle(
+                      color: muted,
+                      fontFamily: 'monospace',
+                      fontSize: 13,
+                    ),
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: tr(context, 'Zavřít'),
-                icon: const Icon(Icons.close),
-                onPressed: () => Navigator.pop(context),
+              Semantics(
+                identifier: 'pinwork.detail.copy',
+                child: IconButton(
+                  tooltip:
+                      "${tr(context, 'Kopírovat záznam')} (JSON, ${shortcutLabel('Shift+C')})",
+                  icon: const Icon(Icons.copy_outlined),
+                  onPressed: _deleting ? null : copy,
+                ),
+              ),
+              Semantics(
+                identifier: 'pinwork.detail.close',
+                child: IconButton(
+                  tooltip: tr(context, 'Zavřít'),
+                  icon: const Icon(Icons.close),
+                  onPressed: _deleting ? null : () => Navigator.pop(context),
+                ),
               ),
             ],
           ),
         ),
+        if (feedback != null &&
+            feedback != 'Uloženo' &&
+            feedback != 'Zkopírováno')
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Semantics(
+              liveRegion: true,
+              child: LText(
+                feedback,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ),
+          ),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -210,10 +278,13 @@ class _DetailContentState extends State<_DetailContent> {
                 _PhotoStrip(photos: r.photos),
                 const SizedBox(height: 16),
               ],
-              Text(
-                r.title,
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
+              Semantics(
+                identifier: 'pinwork.detail.title',
+                child: Text(
+                  r.title,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -265,26 +336,42 @@ class _DetailContentState extends State<_DetailContent> {
           child: Row(
             spacing: 8,
             children: [
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  foregroundColor: theme.colorScheme.error,
+              Semantics(
+                identifier: 'pinwork.detail.delete',
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: theme.colorScheme.error,
+                  ),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const LText('Smazat'),
+                  onPressed: _deleting ? null : () => _delete(repo, r),
                 ),
-                icon: const Icon(Icons.delete_outline),
-                label: const LText('Smazat'),
-                onPressed: _deleting ? null : () => _delete(repo, r),
               ),
               const Spacer(),
-              FilledButton.icon(
-                icon: const Icon(Icons.edit_outlined),
-                label: const LText('Upravit'),
-                onPressed: _deleting
-                    ? null
-                    : () => openForm(context, type: type, existing: r),
+              Semantics(
+                identifier: 'pinwork.detail.edit',
+                child: Tooltip(
+                  message: shortcutLabel('E'),
+                  child: FilledButton.icon(
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const LText('Upravit'),
+                    onPressed: _deleting ? null : edit,
+                  ),
+                ),
               ),
             ],
           ),
         ),
       ],
+    );
+    return withRecordShortcuts(
+      context,
+      enabled: !_deleting,
+      bindings: {
+        primaryShortcut(LogicalKeyboardKey.keyE): edit,
+        primaryShortcut(LogicalKeyboardKey.keyC, shift: true): copy,
+      },
+      child: content,
     );
   }
 }
