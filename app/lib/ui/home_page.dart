@@ -1,0 +1,256 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import '../core/l10n.dart';
+import 'common.dart';
+import 'dashboard.dart';
+import 'gallery.dart';
+import 'record_form.dart';
+import 'settings_page.dart';
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  int page = 0;
+  int type = 0;
+  void create() async {
+    final repo = RepoScope.read(context);
+    final chosen = await showDialog<int>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: const LText('Nový záznam'),
+        children: [
+          for (var i = 0; i < repo.config.types.length; i++)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, i),
+              child: ListTile(
+                leading: Icon(
+                  repo.config.types[i].icon,
+                  color: repo.config.types[i].color,
+                ),
+                title: LText(repo.config.types[i].newLabel),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (chosen != null && mounted) {
+      await openForm(context, type: repo.config.types[chosen]);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final repo = RepoScope.of(context);
+    final s = Theme.of(context).colorScheme;
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    final titles = ['Přehled', 'Evidence', 'Termíny', 'Nastavení'];
+    final icons = [
+      Icons.space_dashboard_outlined,
+      Icons.layers_outlined,
+      Icons.calendar_today_outlined,
+      Icons.settings_outlined,
+    ];
+    final nav = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(24, 30, 24, 28),
+          child: Row(
+            spacing: 12,
+            children: [
+              Icon(
+                Icons.fact_check_rounded,
+                color: Color(0xFF2563EB),
+                size: 32,
+              ),
+              Expanded(
+                child: Text(
+                  'Pinwork',
+                  style: TextStyle(
+                    fontSize: 23,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -1,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: OutlinedButton(
+            onPressed: () => setState(() => page = 3),
+            child: Text(
+              repo.organization.isEmpty
+                  ? tr(context, 'Moje firma')
+                  : repo.organization,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+        const SizedBox(height: 28),
+        for (var i = 0; i < 3; i++)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+            child: ListTile(
+              selected: page == i,
+              selectedTileColor: s.primaryContainer,
+              selectedColor: s.primary,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+              leading: Icon(icons[i], size: 22),
+              title: LText(titles[i]),
+              onTap: () {
+                setState(() => page = i);
+                if (!wide) Navigator.pop(context);
+              },
+            ),
+          ),
+        const Spacer(),
+        Padding(
+          padding: const EdgeInsets.all(14),
+          child: ListTile(
+            leading: Icon(icons[3]),
+            title: LText(titles[3]),
+            selected: page == 3,
+            onTap: () {
+              setState(() => page = 3);
+              if (!wide) Navigator.pop(context);
+            },
+          ),
+        ),
+        const Divider(indent: 24, endIndent: 24),
+        Padding(
+          padding: const EdgeInsets.all(24),
+          child: Row(
+            spacing: 8,
+            children: [
+              const Icon(Icons.computer_outlined, size: 18),
+              Expanded(
+                child: LText(
+                  kIsWeb
+                      ? 'Náhled · data jen v paměti'
+                      : 'Data v tomto zařízení',
+                  style: TextStyle(fontSize: 12, color: s.outline),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    return Scaffold(
+      drawer: wide ? null : Drawer(child: SafeArea(child: nav)),
+      appBar: wide
+          ? null
+          : AppBar(
+              title: const Text('Pinwork'),
+              actions: [
+                IconButton(onPressed: create, icon: const Icon(Icons.add)),
+              ],
+            ),
+      body: Row(
+        children: [
+          if (wide)
+            Container(
+              width: 242,
+              decoration: BoxDecoration(
+                color: s.surfaceContainerLow,
+                border: Border(right: BorderSide(color: s.outlineVariant)),
+              ),
+              child: Material(color: Colors.transparent, child: nav),
+            ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    wide ? 32 : 20,
+                    30,
+                    wide ? 32 : 20,
+                    24,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            LText(
+                              titles[page],
+                              style: TextStyle(
+                                fontSize: wide ? 36 : 28,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -1,
+                              ),
+                            ),
+                            if (page == 0)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: LText(
+                                  'Vše důležité pro váš provoz na jednom místě.',
+                                  style: TextStyle(color: s.outline),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (wide && page != 3)
+                        FilledButton.icon(
+                          onPressed: create,
+                          icon: const Icon(Icons.add),
+                          label: const LText('Nový záznam'),
+                        ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: switch (page) {
+                    0 => Dashboard(
+                      onCreate: create,
+                      onEvidence: () => setState(() => page = 1),
+                    ),
+                    1 => Column(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: Wrap(
+                            spacing: 8,
+                            children: [
+                              for (var i = 0; i < repo.config.types.length; i++)
+                                ChoiceChip(
+                                  label: LText(repo.config.types[i].name),
+                                  selected: type == i,
+                                  onSelected: (_) => setState(() => type = i),
+                                ),
+                            ],
+                          ),
+                        ),
+                        Expanded(
+                          child: Gallery(
+                            key: ValueKey(type),
+                            type: repo.config.types[type],
+                          ),
+                        ),
+                      ],
+                    ),
+                    2 => const DeadlinesPage(),
+                    _ => const SettingsPage(),
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

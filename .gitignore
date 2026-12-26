@@ -1,0 +1,12 @@
+/dist/
+
+# Místní data Pinworku a osobní zálohy
+pinwork.db
+pinwork.db-*
+pinwork.json
+reminders.lock
+backup.lock
+photos/
+reporty/
+*.zip
+!/app/integration_test/fixtures/windows-v1.zip

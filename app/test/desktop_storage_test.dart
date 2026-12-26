@@ -1,0 +1,100 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:pinwork/core/config.dart';
+import 'package:pinwork/data/backend_sqlite.dart';
+import 'package:pinwork/data/backend_memory.dart';
+import 'package:pinwork/data/image_prep.dart';
+import 'package:pinwork/data/models.dart';
+import 'package:pinwork/data/repository.dart';
+
+void main() {
+  test('A failed photo write cleans up the entire new batch', () async {
+    final backend = _FailSecondPhoto();
+    final repo = Repository(backend, defaultConfig);
+    await repo.init();
+    final draft = RecordDraft(type: 'task', status: 'Čeká', priority: 'Střední')
+      ..title = 'Example';
+    final photo = PreparedPhoto(Uint8List(1), Uint8List(1));
+    await expectLater(
+      repo.save(draft: draft, newPhotos: [photo, photo]),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await backend.loadRecords(), isEmpty);
+    for (final id in backend.attempted) {
+      expect(await backend.readPhoto(id), isNull);
+      expect(await backend.readPhoto(id, thumb: true), isNull);
+    }
+    expect(
+      (await repo.save(draft: draft, newPhotos: [photo])).photos,
+      hasLength(1),
+    );
+  });
+  test(
+    'SQLite retains photos, settings, codes and edits across restarts',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('pinwork-test-');
+      addTearDown(() => directory.delete(recursive: true));
+      var backend = SqliteBackend(dataDirectory: directory);
+      var repo = Repository(backend, defaultConfig);
+      await repo.init();
+      addTearDown(() => backend.close());
+
+      final input = img.encodePng(img.Image(width: 1700, height: 850));
+      final photo = (await preparePhoto(input))!;
+      expect(img.decodeJpg(photo.full)!.width, 1600);
+      expect(img.decodeJpg(photo.thumb)!.width, 400);
+      expect(await preparePhoto(Uint8List(0)), isNull);
+      final draft =
+          RecordDraft(type: 'defect', status: 'Čeká', priority: 'Střední')
+            ..title = 'Závada'
+            ..due = '2027-02-29';
+      await expectLater(
+        repo.save(draft: draft),
+        throwsA(isA<ValidationError>()),
+      );
+      draft.due = '2028-02-29';
+      final record = await repo.save(draft: draft, newPhotos: [photo]);
+      final id = record.photos.single.uuid;
+      await repo.setLanguage('en');
+      expect(await repo.setStatusMany([record], 'Hotovo'), 1);
+      await backend.close();
+      backend = SqliteBackend(dataDirectory: directory);
+      repo = Repository(backend, defaultConfig);
+      await repo.init();
+      final restored = repo.records.single;
+      expect(restored.status, 'Hotovo');
+      expect(restored.due, '2028-02-29');
+      expect(restored.photos.single.uuid, id);
+      expect(await repo.photoBytes(id), photo.full);
+      expect(await repo.photoBytes(id, thumb: true), photo.thumb);
+      final edited = await repo.save(
+        existing: restored,
+        draft: RecordDraft.from(restored)..title = 'Opraveno',
+        removedPhotos: {id},
+      );
+      expect(edited.photos, isEmpty);
+      expect(edited.code, restored.code);
+      await repo.delete(edited);
+      expect(repo.records, isEmpty);
+      expect(
+        (await repo.save(draft: draft)).code,
+        'ISS-${record.createdAt.toLocal().year}-0002',
+      );
+    },
+    skip: !(Platform.isWindows || Platform.isLinux),
+  );
+}
+
+class _FailSecondPhoto extends MemoryBackend {
+  final attempted = <String>[];
+
+  @override
+  Future<void> writePhotoFiles(String uuid, PreparedPhoto photo) async {
+    attempted.add(uuid);
+    await super.writePhotoFiles(uuid, photo);
+    if (attempted.length == 2) throw const FileSystemException('Write failed');
+  }
+}

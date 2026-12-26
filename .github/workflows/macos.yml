@@ -1,0 +1,37 @@
+name: Pinwork pro macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+    paths:
+      - 'app/**'
+      - 'scripts/build-macos.sh'
+      - '.github/workflows/macos.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Flutter 3.47.9
+        run: |
+          git clone --depth 1 --branch 3.47.9 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build and verify the app archive
+        run: bash scripts/build-macos.sh
+      - name: Run Flutter tests
+        working-directory: app
+        run: flutter test --no-pub
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/Pinwork-macOS.zip
+          archive: false
+          if-no-files-found: error

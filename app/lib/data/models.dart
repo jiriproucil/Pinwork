@@ -1,0 +1,183 @@
+import 'dart:typed_data';
+
+/// Fotka záznamu. Soubor je neměnný – jen přibude nebo se označí jako smazaný.
+class Photo {
+  final String uuid;
+  final String recordUuid;
+  final int position;
+  final DateTime createdAt;
+  final DateTime? deletedAt;
+
+  const Photo({
+    required this.uuid,
+    required this.recordUuid,
+    required this.position,
+    required this.createdAt,
+    this.deletedAt,
+  });
+
+  Map<String, Object?> toMap() => {
+        'uuid': uuid,
+        'record_uuid': recordUuid,
+        'position': position,
+        'created_at': createdAt.toIso8601String(),
+        'deleted_at': deletedAt?.toIso8601String(),
+      };
+
+  static Photo fromMap(Map<String, Object?> m) => Photo(
+        uuid: m['uuid'] as String,
+        recordUuid: m['record_uuid'] as String,
+        position: (m['position'] as num).toInt(),
+        createdAt: DateTime.parse(m['created_at'] as String),
+        deletedAt: _date(m['deleted_at']),
+      );
+}
+
+/// Jeden záznam (závada, úkol, nápad…).
+/// [uuid] je interní klíč (připraveno na synchronizaci), [code] je čitelné ID Z-2026-0001.
+class Record {
+  final String uuid;
+  final String code;
+  final String type;
+  final String title;
+  final String location;
+  final String status;
+  final String priority;
+  final String term;
+  final String description;
+  final String note;
+  final String who;        // kdo to má na starost
+  final String due;        // pevný termín RRRR-MM-DD nebo ''
+  final String assigned;   // datum zadání RRRR-MM-DD nebo ''
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final DateTime? resolvedAt;
+  final DateTime? deletedAt;
+  final String deviceId;
+  final List<Photo> photos;
+
+  const Record({
+    required this.uuid,
+    required this.code,
+    required this.type,
+    required this.title,
+    required this.location,
+    required this.status,
+    required this.priority,
+    required this.term,
+    required this.description,
+    required this.note,
+    this.who = '',
+    this.due = '',
+    this.assigned = '',
+    required this.createdAt,
+    required this.updatedAt,
+    required this.resolvedAt,
+    required this.deletedAt,
+    required this.deviceId,
+    this.photos = const [],
+  });
+
+  Record copyWith({List<Photo>? photos}) => Record(
+        uuid: uuid,
+        code: code,
+        type: type,
+        title: title,
+        location: location,
+        status: status,
+        priority: priority,
+        term: term,
+        description: description,
+        note: note,
+        who: who,
+        due: due,
+        assigned: assigned,
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+        resolvedAt: resolvedAt,
+        deletedAt: deletedAt,
+        deviceId: deviceId,
+        photos: photos ?? this.photos,
+      );
+
+  Map<String, Object?> toMap() => {
+        'uuid': uuid,
+        'code': code,
+        'type': type,
+        'title': title,
+        'location': location,
+        'status': status,
+        'priority': priority,
+        'term': term,
+        'description': description,
+        'note': note,
+        'who': who,
+        'due': due,
+        'assigned': assigned,
+        'created_at': createdAt.toIso8601String(),
+        'updated_at': updatedAt.toIso8601String(),
+        'resolved_at': resolvedAt?.toIso8601String(),
+        'deleted_at': deletedAt?.toIso8601String(),
+        'device_id': deviceId,
+      };
+
+  static Record fromMap(Map<String, Object?> m) => Record(
+        uuid: m['uuid'] as String,
+        code: m['code'] as String,
+        type: m['type'] as String,
+        title: (m['title'] ?? '') as String,
+        location: (m['location'] ?? '') as String,
+        status: (m['status'] ?? '') as String,
+        priority: (m['priority'] ?? '') as String,
+        term: (m['term'] ?? '') as String,
+        description: (m['description'] ?? '') as String,
+        note: (m['note'] ?? '') as String,
+        who: (m['who'] ?? '') as String,
+        due: (m['due'] ?? '') as String,
+        assigned: (m['assigned'] ?? '') as String,
+        createdAt: DateTime.parse(m['created_at'] as String),
+        updatedAt: DateTime.parse(m['updated_at'] as String),
+        resolvedAt: _date(m['resolved_at']),
+        deletedAt: _date(m['deleted_at']),
+        deviceId: (m['device_id'] ?? '') as String,
+      );
+}
+
+/// Data z formuláře – co uživatel vyplnil.
+class RecordDraft {
+  String type;
+  String title = '';
+  String location = '';
+  String status;
+  String priority;
+  String term = '';
+  String description = '';
+  String note = '';
+  String who = '';
+  String due = '';
+  String assigned = '';
+
+  RecordDraft({required this.type, required this.status, required this.priority});
+
+  RecordDraft.from(Record r)
+      : type = r.type,
+        title = r.title,
+        location = r.location,
+        status = r.status,
+        priority = r.priority,
+        term = r.term,
+        description = r.description,
+        note = r.note,
+        who = r.who,
+        due = r.due,
+        assigned = r.assigned;
+}
+
+/// Nová fotka připravená k uložení (už zmenšená na JPEG).
+class PreparedPhoto {
+  final Uint8List full;   // max 1600 px
+  final Uint8List thumb;  // max 400 px
+  const PreparedPhoto(this.full, this.thumb);
+}
+
+DateTime? _date(Object? v) => v == null || v == '' ? null : DateTime.parse(v as String);

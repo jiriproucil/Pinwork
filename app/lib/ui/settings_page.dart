@@ -1,0 +1,188 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import '../core/l10n.dart';
+import 'common.dart';
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  TextEditingController? name;
+  bool saving = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    name ??= TextEditingController(text: RepoScope.read(context).organization);
+  }
+
+  @override
+  void dispose() {
+    name?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final repo = RepoScope.of(context);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(28, 0, 28, 32),
+      children: [
+        Align(
+          alignment: Alignment.topLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const LText(
+                  'Vaše pracovní prostředí',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 24),
+                TextField(
+                  controller: name,
+                  maxLength: 80,
+                  decoration: InputDecoration(
+                    labelText: tr(context, 'Název firmy'),
+                    hintText: tr(context, 'Moje firma'),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                DropdownButtonFormField<String>(
+                  initialValue: repo.language,
+                  decoration: InputDecoration(
+                    labelText: tr(context, 'Jazyk aplikace'),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'cs', child: Text('Čeština')),
+                    DropdownMenuItem(value: 'en', child: Text('English')),
+                  ],
+                  onChanged: saving
+                      ? null
+                      : (v) async {
+                          if (v == null) return;
+                          try {
+                            await repo.setLanguage(v);
+                          } catch (_) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: LText(
+                                    'Nastavení se nepodařilo uložit.',
+                                  ),
+                                ),
+                              );
+                            }
+                          }
+                        },
+                ),
+                const SizedBox(height: 20),
+                DropdownButtonFormField<String>(
+                  initialValue: repo.appearance,
+                  decoration: InputDecoration(labelText: tr(context, 'Vzhled')),
+                  items: [
+                    for (final v in ['light', 'dark', 'system'])
+                      DropdownMenuItem(
+                        value: v,
+                        child: LText(switch (v) {
+                          'light' => 'Světlý',
+                          'dark' => 'Tmavý',
+                          _ => 'Podle systému',
+                        }),
+                      ),
+                  ],
+                  onChanged: saving
+                      ? null
+                      : (v) async {
+                          if (v == null) return;
+                          try {
+                            await repo.setAppearance(v);
+                          } catch (_) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: LText(
+                                    'Nastavení se nepodařilo uložit.',
+                                  ),
+                                ),
+                              );
+                            }
+                          }
+                        },
+                ),
+                const SizedBox(height: 24),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.icon(
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            setState(() => saving = true);
+                            try {
+                              await repo.setOrganization(name!.text);
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: LText('Nastavení uloženo.'),
+                                  ),
+                                );
+                              }
+                            } catch (_) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: LText(
+                                      'Nastavení se nepodařilo uložit.',
+                                    ),
+                                  ),
+                                );
+                              }
+                            } finally {
+                              if (mounted) setState(() => saving = false);
+                            }
+                          },
+                    icon: const Icon(Icons.check),
+                    label: LText(saving ? 'Ukládám…' : 'Uložit nastavení'),
+                  ),
+                ),
+                const SizedBox(height: 40),
+                const Divider(),
+                const SizedBox(height: 20),
+                const LText(
+                  'Soukromí a data',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 12),
+                LText(
+                  kIsWeb
+                      ? 'Web slouží jako náhled. Po obnovení stránky se data ztratí.'
+                      : 'Záznamy a fotografie se ukládají lokálně v tomto počítači. Aplikace funguje bez internetu.',
+                ),
+                const SizedBox(height: 12),
+                const LText(
+                  'Sdílení mezi kolegy a cloudové zálohy zatím nejsou součástí této verze.',
+                ),
+                const SizedBox(height: 32),
+                const LText(
+                  'Typy záznamů',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                ),
+                for (final type in repo.config.types)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(type.icon, color: type.color),
+                    title: LText(type.name),
+                    subtitle: Text('${type.prefixFor(repo.language)}-YYYY-0001'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
