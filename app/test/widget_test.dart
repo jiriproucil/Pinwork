@@ -7,6 +7,38 @@ import 'package:pinwork/data/repository.dart';
 import 'package:pinwork/main.dart';
 
 void main() {
+  testWidgets('Settings creates workspaces and the switcher matches its button width', (tester) async {
+    tester.view.physicalSize = const Size(1440, 960);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final repo = Repository(MemoryBackend(), defaultConfig);
+    await repo.init();
+    await tester.pumpWidget(PinworkApp(repo: repo));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Nastavení'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Přidat firmu'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'Druhá firma');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Přidat firmu'));
+    await tester.pumpAndSettle();
+    expect(repo.organization, 'Druhá firma');
+    final trigger = find.widgetWithText(OutlinedButton, 'Druhá firma');
+    final triggerRect = tester.getRect(trigger);
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    final item = find.widgetWithText(MenuItemButton, 'Moje firma');
+    expect(find.widgetWithText(MenuItemButton, 'Přidat firmu'), findsOneWidget);
+    final panel = find.ancestor(of: item, matching: find.byType(Material)).first;
+    expect(tester.getRect(panel).width, triggerRect.width);
+    expect(tester.getRect(panel).left, triggerRect.left);
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    expect(repo.organization, isEmpty);
+  });
+
   for (final fixedDate in [true, false]) {
     testWidgets('Issue repair deadline accepts a calendar date or preset ($fixedDate)', (tester) async {
       tester.view.physicalSize = const Size(1440, 960);

@@ -15,6 +15,12 @@ class MemoryBackend implements Backend {
     _settings[key] = value;
   }
 
+  @override
+  Future<Map<String, String>> loadCompanies() async => {
+    for (final entry in _settings.entries)
+      if (entry.key.startsWith('company:')) entry.key.substring(8): entry.value,
+  };
+
   final _records = <String, Record>{};
   final _photos = <String, Photo>{};
   final _files = <String, Uint8List>{};

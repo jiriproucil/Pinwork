@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:pinwork/core/config.dart';
@@ -11,6 +12,47 @@ import 'package:pinwork/data/models.dart';
 import 'package:pinwork/data/repository.dart';
 
 void main() {
+  test('Upgrading a v2 database retains company records and photos', () async {
+    final directory = await Directory.systemTemp.createTemp('pinwork-companies-');
+    addTearDown(() => directory.delete(recursive: true));
+    var backend = SqliteBackend(dataDirectory: directory);
+    var repo = Repository(backend, defaultConfig);
+    await repo.init();
+    await repo.setOrganization('Old company');
+    final draft = RecordDraft(type: 'task', status: 'Čeká', priority: 'Střední')
+      ..title = 'Original task';
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    final original = await repo.save(draft: draft, newPhotos: [PreparedPhoto(bytes, bytes)]);
+    await backend.close();
+    final legacy = await databaseFactoryFfi.openDatabase('${directory.path}/pinwork.db');
+    await legacy.execute('ALTER TABLE records DROP COLUMN company_id');
+    await legacy.setVersion(2);
+    await legacy.close();
+
+    backend = SqliteBackend(dataDirectory: directory);
+    repo = Repository(backend, defaultConfig);
+    await repo.init();
+    expect(repo.organization, 'Old company');
+    final photoId = original.photos.single.uuid;
+    expect(await repo.photoBytes(photoId), bytes);
+    await repo.addCompany('New company');
+    expect(repo.records, isEmpty);
+    expect(await repo.photoBytes(photoId), isNull);
+    await expectLater(repo.delete(original), throwsStateError);
+    await repo.save(draft: draft..title = 'New task');
+    await backend.close();
+
+    backend = SqliteBackend(dataDirectory: directory);
+    addTearDown(() => backend.close());
+    repo = Repository(backend, defaultConfig);
+    await repo.init();
+    expect(repo.organization, 'New company');
+    expect(repo.records.single.title, 'New task');
+    await repo.selectCompany(Record.originalCompany);
+    expect(repo.records.single.uuid, original.uuid);
+    expect(await repo.photoBytes(photoId, thumb: true), bytes);
+  }, skip: !(Platform.isWindows || Platform.isLinux));
+
   test('Optional task time determines ordering and overdue status', () async {
     final repo = Repository(MemoryBackend(), defaultConfig);
     await repo.init();

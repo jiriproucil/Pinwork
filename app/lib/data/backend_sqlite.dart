@@ -40,13 +40,26 @@ class SqliteBackend implements Backend {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  @override
+  Future<Map<String, String>> loadCompanies() async {
+    const prefix = 'setting:company:';
+    final rows = await _db.query('meta', where: 'key LIKE ?', whereArgs: ['$prefix%']);
+    return {
+      for (final row in rows)
+        (row['key'] as String).substring(prefix.length): row['value'] as String,
+    };
+  }
+
   late Database _db;
   late Directory _photoDir;
 
   /// Verze schématu. Nová pole se přidávají jen migrací v [_migrate] – stávající data zůstanou.
-  static const _schemaVersion = 2;
+  static const _schemaVersion = 3;
 
   static Future<void> _migrate(Database db, int from, int to) async {
+    if (from < 3) {
+      await db.execute("ALTER TABLE records ADD COLUMN company_id TEXT NOT NULL DEFAULT '${Record.originalCompany}'");
+    }
     if (from < 2) {
       for (final c in ['who', 'due', 'assigned']) {
         await db.execute(
@@ -78,6 +91,7 @@ class SqliteBackend implements Backend {
           await db.execute('''
           CREATE TABLE records (
             uuid TEXT PRIMARY KEY,
+            company_id TEXT NOT NULL DEFAULT '${Record.originalCompany}',
             code TEXT NOT NULL UNIQUE,
             type TEXT NOT NULL,
             title TEXT NOT NULL,

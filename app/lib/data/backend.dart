@@ -7,6 +7,7 @@ import 'models.dart';
 abstract class Backend {
   Future<String?> readSetting(String key);
   Future<void> writeSetting(String key, String value);
+  Future<Map<String, String>> loadCompanies();
   Future<void> open();
   Future<String> deviceId();
   Future<List<Record>> loadRecords();

@@ -83,6 +83,8 @@ const english = <String, String>{
   'Evidence': 'Records',
   'Termíny': 'Schedule',
   'Nastavení': 'Settings',
+  'Přidat firmu': 'Add company',
+  'Změnu firmy se nepodařilo uložit.': 'Could not save the company change.',
   'Moje firma': 'My company',
   'Vše důležité pro váš provoz na jednom místě.':
       'Everything your operations need, in one place.',

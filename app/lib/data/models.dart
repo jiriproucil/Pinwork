@@ -36,6 +36,8 @@ class Photo {
 /// Jeden záznam (závada, úkol, nápad…).
 /// [uuid] je interní klíč (připraveno na synchronizaci), [code] je čitelné ID Z-2026-0001.
 class Record {
+  static const originalCompany = 'original';
+  final String companyId;
   final String uuid;
   final String code;
   final String type;
@@ -57,6 +59,7 @@ class Record {
   final List<Photo> photos;
 
   const Record({
+    this.companyId = originalCompany,
     required this.uuid,
     required this.code,
     required this.type,
@@ -79,6 +82,7 @@ class Record {
   });
 
   Record copyWith({List<Photo>? photos}) => Record(
+        companyId: companyId,
         uuid: uuid,
         code: code,
         type: type,
@@ -102,6 +106,7 @@ class Record {
 
   Map<String, Object?> toMap() => {
         'uuid': uuid,
+        'company_id': companyId,
         'code': code,
         'type': type,
         'title': title,
@@ -123,6 +128,7 @@ class Record {
 
   static Record fromMap(Map<String, Object?> m) => Record(
         uuid: m['uuid'] as String,
+        companyId: m['company_id'] as String? ?? originalCompany,
         code: m['code'] as String,
         type: m['type'] as String,
         title: (m['title'] ?? '') as String,

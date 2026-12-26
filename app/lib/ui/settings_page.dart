@@ -5,7 +5,8 @@ import '../core/l10n.dart';
 import 'common.dart';
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key});
+  final VoidCallback? onAddCompany;
+  const SettingsPage({super.key, required this.onAddCompany});
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -49,6 +50,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   decoration: InputDecoration(
                     labelText: tr(context, 'Název firmy'),
                     hintText: tr(context, 'Moje firma'),
+                  ),
+                ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: OutlinedButton.icon(
+                    onPressed: saving ? null : widget.onAddCompany,
+                    icon: const Icon(Icons.add_business_outlined),
+                    label: const LText('Přidat firmu'),
                   ),
                 ),
                 const SizedBox(height: 20),
@@ -176,7 +185,9 @@ class _SettingsPageState extends State<SettingsPage> {
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(type.icon, color: type.color),
                     title: LText(type.name),
-                    subtitle: Text('${type.prefixFor(repo.language)}-YYYY-0001'),
+                    subtitle: Text(
+                      '${type.prefixFor(repo.language)}-YYYY-0001',
+                    ),
                   ),
               ],
             ),

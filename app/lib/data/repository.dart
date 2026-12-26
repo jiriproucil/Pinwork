@@ -30,7 +30,28 @@ class Repository extends ChangeNotifier {
   Repository(this.backend, this.config);
 
   final _uuid = const Uuid();
-  String organization = '';
+  final _companies = <String, String>{};
+  Map<String, String> get companies => Map.unmodifiable(_companies);
+  String _companyId = Record.originalCompany;
+  String get companyId => _companyId;
+  String get organization => _companies[_companyId] ?? '';
+
+  Future<void> selectCompany(String id) async {
+    if (!_companies.containsKey(id)) throw StateError('Unknown company');
+    await backend.writeSetting('activeCompany', id);
+    _companyId = id;
+    notifyListeners();
+  }
+
+  Future<void> addCompany(String name) async {
+    final clean = name.trim();
+    if (clean.isEmpty || clean.length > 80) throw ValidationError('Invalid company name');
+    final id = _uuid.v4();
+    await backend.writeSetting('company:$id', clean);
+    _companies[id] = clean;
+    notifyListeners();
+    await selectCompany(id);
+  }
   String language = 'cs';
   String appearance = 'light';
   Future<void> setAppearance(String value) async {
@@ -65,19 +86,24 @@ class Repository extends ChangeNotifier {
     if (clean.length > 80) {
       throw ValidationError('Název firmy může mít nejvýše 80 znaků.');
     }
-    await backend.writeSetting('organization', clean);
-    organization = clean;
+    final id = companyId;
+    await backend.writeSetting(id == Record.originalCompany ? 'organization' : 'company:$id', clean);
+    _companies[id] = clean;
     notifyListeners();
   }
 
   late String _deviceId;
-  List<Record> _records = [];
+  List<Record> _allRecords = [];
+  Iterable<Record> get _records => _allRecords.where((r) => r.companyId == companyId);
   final _thumbCache = <String, Uint8List?>{};
 
   Future<void> init() async {
     await backend.open();
     _deviceId = await backend.deviceId();
-    organization = await backend.readSetting('organization') ?? config.orgName;
+    _companies[Record.originalCompany] = await backend.readSetting('organization') ?? config.orgName;
+    _companies.addAll(await backend.loadCompanies());
+    final active = await backend.readSetting('activeCompany');
+    if (active != null && _companies.containsKey(active)) _companyId = active;
     language = await backend.readSetting('language') == 'en' ? 'en' : 'cs';
     final savedAppearance = await backend.readSetting('appearance');
     appearance = ['light', 'dark', 'system'].contains(savedAppearance)
@@ -93,7 +119,7 @@ class Repository extends ChangeNotifier {
     for (final p in photos.where((p) => p.deletedAt == null)) {
       byRecord.putIfAbsent(p.recordUuid, () => []).add(p);
     }
-    _records = (await backend.loadRecords())
+    _allRecords = (await backend.loadRecords())
         .where((r) => r.deletedAt == null)
         .map(
           (r) => r.copyWith(
@@ -163,6 +189,9 @@ class Repository extends ChangeNotifier {
   }
 
   Future<Uint8List?> photoBytes(String photoUuid, {bool thumb = false}) async {
+    if (!_records.any((r) => r.photos.any((p) => p.uuid == photoUuid))) {
+      return null;
+    }
     if (!thumb) return backend.readPhoto(photoUuid);
     if (_thumbCache.containsKey(photoUuid)) return _thumbCache[photoUuid];
     return _thumbCache[photoUuid] = await backend.readPhoto(
@@ -178,6 +207,8 @@ class Repository extends ChangeNotifier {
     List<PreparedPhoto> newPhotos = const [],
     Set<String> removedPhotos = const {},
   }) async {
+    final owner = companyId;
+    if (existing != null) _checkCompany(existing);
     final d = _validate(draft);
     final type = config.type(d.type);
     final keptCount =
@@ -194,6 +225,7 @@ class Repository extends ChangeNotifier {
     final code = existing?.code ?? await _nextCode(type, now);
     final done = type.isFinal(d.status);
     final record = Record(
+      companyId: owner,
       uuid: existing?.uuid ?? _uuid.v4(),
       code: code,
       type: d.type,
@@ -260,11 +292,12 @@ class Repository extends ChangeNotifier {
       rethrow;
     }
     await _reload();
-    return byUuid(record.uuid)!;
+    return _allRecords.firstWhere((r) => r.uuid == record.uuid);
   }
 
   /// Měkké smazání – záznam zůstane v databázi s datem smazání.
   Future<void> delete(Record r) async {
+    _checkCompany(r);
     final now = DateTime.now().toUtc();
     await backend.saveRecord(
       Record.fromMap({
@@ -323,6 +356,7 @@ class Repository extends ChangeNotifier {
     final now = DateTime.now().toUtc().toIso8601String();
     final out = <Record>[];
     for (final r in list) {
+      _checkCompany(r);
       final c = change(r);
       if (c == null) continue;
       out.add(
@@ -339,6 +373,10 @@ class Repository extends ChangeNotifier {
       await _reload();
     }
     return out.length;
+  }
+
+  void _checkCompany(Record record) {
+    if (record.companyId != companyId) throw StateError('Record belongs to another company');
   }
 
   Future<String> _nextCode(RecordType type, DateTime now) async {

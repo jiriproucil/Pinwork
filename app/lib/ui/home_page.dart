@@ -44,6 +44,65 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  bool changingCompany = false;
+
+  Future<void> changeCompany(String? id, {bool fromMenu = true}) async {
+    if (changingCompany) return;
+    final repo = RepoScope.read(context);
+    setState(() => changingCompany = true);
+    try {
+      if (id == null) {
+        var name = '';
+        final result = await showDialog<String>(
+          context: context,
+          builder: (dialog) => StatefulBuilder(
+            builder: (context, update) => AlertDialog(
+              title: const LText('Přidat firmu'),
+              content: TextField(
+                autofocus: true,
+                maxLength: 80,
+                decoration: InputDecoration(
+                  labelText: tr(context, 'Název firmy'),
+                ),
+                onChanged: (value) => update(() => name = value.trim()),
+                onSubmitted: (_) {
+                  if (name.isNotEmpty) Navigator.pop(dialog, name);
+                },
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialog),
+                  child: const LText('Zpět'),
+                ),
+                FilledButton(
+                  onPressed: name.isEmpty
+                      ? null
+                      : () => Navigator.pop(dialog, name),
+                  child: const LText('Přidat firmu'),
+                ),
+              ],
+            ),
+          ),
+        );
+        if (result == null) return;
+        await repo.addCompany(result);
+      } else {
+        await repo.selectCompany(id);
+      }
+      if (fromMenu && mounted && MediaQuery.sizeOf(context).width < 900) {
+        Navigator.maybePop(context);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: LText('Změnu firmy se nepodařilo uložit.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => changingCompany = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final repo = RepoScope.of(context);
@@ -84,14 +143,61 @@ class _HomePageState extends State<HomePage> {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: OutlinedButton(
-            onPressed: () => setState(() => page = 3),
-            child: Text(
-              repo.organization.isEmpty
-                  ? tr(context, 'Moje firma')
-                  : repo.organization,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+          child: LayoutBuilder(
+            builder: (context, constraints) => MenuAnchor(
+              crossAxisUnconstrained: false,
+              style: MenuStyle(
+                fixedSize: WidgetStatePropertyAll(
+                  Size.fromWidth(constraints.maxWidth),
+                ),
+              ),
+              menuChildren: [
+                for (final company in repo.companies.entries)
+                  MenuItemButton(
+                    onPressed: () => changeCompany(company.key),
+                    trailingIcon: company.key == repo.companyId
+                        ? const Icon(Icons.check)
+                        : null,
+                    child: Text(
+                      company.value.isEmpty
+                          ? tr(context, 'Moje firma')
+                          : company.value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                const Divider(height: 1),
+                MenuItemButton(
+                  onPressed: () => changeCompany(null),
+                  leadingIcon: const Icon(Icons.add),
+                  child: const LText('Přidat firmu'),
+                ),
+              ],
+              builder: (context, controller, _) => OutlinedButton(
+                onPressed: changingCompany
+                    ? null
+                    : () {
+                        if (controller.isOpen) {
+                          controller.close();
+                        } else {
+                          controller.open();
+                        }
+                      },
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        repo.organization.isEmpty
+                            ? tr(context, 'Moje firma')
+                            : repo.organization,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const Icon(Icons.arrow_drop_down),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -235,6 +341,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
                 Expanded(
+                  key: ValueKey(repo.companyId),
                   child: switch (page) {
                     0 => Dashboard(
                       onCreate: create,
@@ -265,7 +372,11 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                     2 => const DeadlinesPage(),
-                    _ => const SettingsPage(),
+                    _ => SettingsPage(
+                      onAddCompany: changingCompany
+                          ? null
+                          : () => changeCompany(null, fromMenu: false),
+                    ),
                   },
                 ),
               ],
