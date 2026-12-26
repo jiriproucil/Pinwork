@@ -1,0 +1,162 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pinwork/core/config.dart';
+import 'package:pinwork/data/backend_memory.dart';
+import 'package:pinwork/data/deadline_reminders.dart';
+import 'package:pinwork/data/models.dart';
+import 'package:pinwork/data/repository.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('cz.pinwork/deadlines');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  late DateTime now;
+  late Repository repo;
+  late DeadlineReminders service;
+  late bool allowed;
+  late bool failPut;
+  final pending = <String, Map>{};
+  final delivered = <Map>[];
+
+  RecordDraft draft(String due) =>
+      RecordDraft(type: 'task', status: 'Čeká', priority: 'Střední')
+        ..title = 'A&B <oprava>'
+        ..due = due;
+
+  setUp(() async {
+    now = DateTime(2028, 2, 29, 10);
+    repo = Repository(MemoryBackend(), defaultConfig);
+    await repo.init();
+    allowed = true;
+    failPut = false;
+    pending.clear();
+    delivered.clear();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'authorize':
+          return allowed;
+        case 'pending':
+          return pending.keys.toList();
+        case 'cancel':
+          for (final id in call.arguments as List) {
+            pending.remove(id);
+          }
+          return null;
+        case 'put':
+          if (failPut) throw PlatformException(code: 'queue');
+          final args = call.arguments as Map;
+          if ((args['at'] as int) > now.millisecondsSinceEpoch) {
+            pending[args['id'] as String] = args;
+          } else {
+            delivered.add(args);
+          }
+          return null;
+        default:
+          throw StateError(call.method);
+      }
+    });
+    service = DeadlineReminders(repo, clock: () => now);
+    repo.refreshReminders = service.refresh;
+  });
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test(
+    'today is delivered once across restart and changes to its text',
+    () async {
+      await repo.setOrganization('Servis');
+      await repo.save(draft: draft(''));
+      await repo.save(draft: draft('2028-02-28'));
+      final r = await repo.save(draft: draft('2028-02-29'));
+      expect(delivered.single['title'], 'Termín dnes · Servis');
+      expect(delivered.single['body'], contains('A&B <oprava>'));
+      expect(
+        delivered.single['at'],
+        DateTime(2028, 2, 29, 9).millisecondsSinceEpoch,
+      );
+      final reopened = Repository(repo.backend, defaultConfig);
+      await reopened.init();
+      await DeadlineReminders(reopened, clock: () => now).refresh();
+      await repo.setLanguage('en');
+      await repo.setRemindersEnabled(false);
+      await repo.setRemindersEnabled(true);
+      await repo.save(
+        existing: r,
+        draft: RecordDraft.from(r)..title = 'Edited',
+      );
+      expect(delivered, hasLength(1));
+      await repo.save(existing: r, draft: draft('2028-02-29T11:45'));
+      expect(pending.values.single['title'], 'Due today · 11:45 · Servis');
+      // Simulate OS delivery while the app is closed.
+      pending.clear();
+      now = DateTime(2028, 2, 29, 12);
+      await service.refresh();
+      expect(delivered, hasLength(1));
+    },
+  );
+
+  test('reschedules across companies and cancels on completion, deletion or disable', () async {
+    final a = await repo.save(draft: draft('2028-03-01'));
+    final oldId = pending.keys.single;
+    await repo.save(existing: a, draft: draft('2028-03-02'));
+    expect(pending, hasLength(1));
+    expect(pending.containsKey(oldId), isFalse);
+    await repo.addCompany('B');
+    final b = await repo.save(draft: draft('2028-03-01T11:30'));
+    expect(
+      pending.values.any((r) => r['title'] == 'Termín dnes · 11:30 · B'),
+      isTrue,
+    );
+    expect(pending, hasLength(2));
+    await repo.setStatusMany([b], 'Hotovo');
+    expect(pending, hasLength(1));
+    await repo.setRemindersEnabled(false);
+    expect(pending, isEmpty);
+    await repo.selectCompany(Record.originalCompany);
+    await repo.setRemindersEnabled(true);
+    expect(
+      pending.values.single['at'],
+      DateTime(2028, 3, 2, 9).millisecondsSinceEpoch,
+    );
+    await repo.delete(a);
+    expect(pending, isEmpty);
+  });
+
+  test('relative deadlines use the same local day as the schedule', () async {
+    final r = await repo.save(
+      draft: RecordDraft(type: 'defect', status: 'Čeká', priority: 'Střední')
+        ..title = 'Repair'
+        ..term = 'Do týdne',
+    );
+    now = DateTime.parse('${repo.dueKey(r)}T08:00');
+    await service.refresh();
+    expect(
+      pending.values.single['at'],
+      DateTime(now.year, now.month, now.day, 9).millisecondsSinceEpoch,
+    );
+    await repo.save(
+      existing: r,
+      draft: RecordDraft.from(r)..term = 'Plánovaná (dlouhodobá)',
+    );
+    expect(pending, isEmpty);
+  });
+
+  test(
+    'retries a denied or failed notification without losing the saved task',
+    () async {
+      allowed = false;
+      await repo.save(draft: draft('2028-02-29T09:45'));
+      expect(repo.records, hasLength(1));
+      expect(delivered, isEmpty);
+      expect(repo.reminderIssue.value, contains('Povolte'));
+      allowed = true;
+      failPut = true;
+      await service.refresh();
+      expect(repo.reminderIssue.value, contains('nepodařilo'));
+      failPut = false;
+      await service.refresh();
+      expect(delivered, hasLength(1));
+      expect(repo.reminderIssue.value, isNull);
+    },
+  );
+}

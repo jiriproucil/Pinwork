@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/l10n.dart';
+import '../data/deadline_reminders.dart';
 import 'common.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -123,6 +124,48 @@ class _SettingsPageState extends State<SettingsPage> {
                           }
                         },
                 ),
+                if (supportsDeadlineReminders) ...[
+                  const SizedBox(height: 20),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const LText('Upozornění na termíny'),
+                    subtitle: const LText(
+                      'Ve všech firmách. Termíny bez času připomenout v 9:00.',
+                    ),
+                    value: repo.remindersEnabled,
+                    onChanged: saving
+                        ? null
+                        : (value) async {
+                            setState(() => saving = true);
+                            try {
+                              await repo.setRemindersEnabled(value);
+                            } catch (_) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: LText(
+                                      'Nastavení se nepodařilo uložit.',
+                                    ),
+                                  ),
+                                );
+                              }
+                            } finally {
+                              if (mounted) setState(() => saving = false);
+                            }
+                          },
+                  ),
+                  ValueListenableBuilder<String?>(
+                    valueListenable: repo.reminderIssue,
+                    builder: (context, issue, _) => issue == null
+                        ? const SizedBox.shrink()
+                        : LText(
+                            issue,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                  ),
+                ],
                 const SizedBox(height: 24),
                 Align(
                   alignment: Alignment.centerLeft,

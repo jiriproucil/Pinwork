@@ -5,6 +5,8 @@ import 'models.dart';
 /// Nízkoúrovňové úložiště. Na Windows/Android/iOS je to SQLite + soubory,
 /// ve webovém náhledu jen paměť (data se po zavření ztratí).
 abstract class Backend {
+  /// Serializes changes to the shared desktop notification queue across app instances.
+  Future<void> withReminderLock(Future<void> Function() action);
   Future<String?> readSetting(String key);
   Future<void> writeSetting(String key, String value);
   Future<Map<String, String>> loadCompanies();

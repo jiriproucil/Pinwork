@@ -7,6 +7,9 @@ import 'models.dart';
 
 /// Úložiště v paměti – pro webový náhled a testy.
 class MemoryBackend implements Backend {
+  @override
+  Future<void> withReminderLock(Future<void> Function() action) => action();
+
   final _settings = <String, String>{};
   @override
   Future<String?> readSetting(String key) async => _settings[key];

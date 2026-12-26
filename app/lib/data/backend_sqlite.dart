@@ -23,6 +23,19 @@ class SqliteBackend implements Backend {
   Future<void> close() => _db.close();
 
   @override
+  Future<void> withReminderLock(Future<void> Function() action) async {
+    final file = File(p.join(_photoDir.parent.path, 'reminders.lock'));
+    final handle = await file.open(mode: FileMode.append);
+    try {
+      await handle.lock(FileLock.blockingExclusive);
+      await action();
+    } finally {
+      // Closing the handle releases the lock, including on process exit.
+      await handle.close();
+    }
+  }
+
+  @override
   Future<String?> readSetting(String key) async {
     final rows = await _db.query(
       'meta',

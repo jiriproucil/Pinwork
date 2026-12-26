@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -12,6 +13,28 @@ import 'package:pinwork/data/models.dart';
 import 'package:pinwork/data/repository.dart';
 
 void main() {
+  test('Windows reminder updates wait for the previous writer', () async {
+    final directory = await Directory.systemTemp.createTemp('pinwork-reminders-');
+    addTearDown(() => directory.delete(recursive: true));
+    final db = SqliteBackend(dataDirectory: directory);
+    await db.open();
+    addTearDown(db.close);
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final calls = <int>[];
+    final first = db.withReminderLock(() async {
+      calls.add(1);
+      entered.complete();
+      await release.future;
+      calls.add(2);
+    });
+    await entered.future;
+    final second = db.withReminderLock(() async => calls.add(3));
+    release.complete();
+    await Future.wait([first, second]);
+    expect(calls, [1, 2, 3]);
+  }, skip: !Platform.isWindows);
+
   test('Upgrading a v2 database retains company records and photos', () async {
     final directory = await Directory.systemTemp.createTemp('pinwork-companies-');
     addTearDown(() => directory.delete(recursive: true));

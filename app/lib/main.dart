@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/config.dart';
 import 'data/backend_factory.dart';
+import 'data/deadline_reminders.dart';
 import 'data/repository.dart';
 import 'ui/common.dart';
 import 'ui/home_page.dart';
@@ -16,7 +17,10 @@ Future<void> main() async {
   } catch (e) {
     error = e;
   }
-  runApp(PinworkApp(repo: repo, startupError: error));
+  final app = PinworkApp(repo: repo, startupError: error);
+  runApp(error == null && supportsDeadlineReminders
+      ? DeadlineReminderHost(repo: repo, child: app)
+      : app);
 }
 
 class PinworkApp extends StatelessWidget {

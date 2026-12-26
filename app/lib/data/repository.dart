@@ -54,6 +54,16 @@ class Repository extends ChangeNotifier {
   }
   String language = 'cs';
   String appearance = 'light';
+  bool remindersEnabled = true;
+  final reminderIssue = ValueNotifier<String?>(null);
+  Future<void> Function()? refreshReminders;
+
+  Future<void> setRemindersEnabled(bool enabled) async {
+    await backend.writeSetting('deadlineReminders', enabled.toString());
+    remindersEnabled = enabled;
+    notifyListeners();
+    await refreshReminders?.call();
+  }
   Future<void> setAppearance(String value) async {
     if (!['light', 'dark', 'system'].contains(value)) {
       throw ValidationError('Unsupported appearance');
@@ -70,6 +80,7 @@ class Repository extends ChangeNotifier {
     await backend.writeSetting('language', value);
     language = value;
     notifyListeners();
+    await refreshReminders?.call();
   }
 
   Set<String>? reportFields;
@@ -90,6 +101,7 @@ class Repository extends ChangeNotifier {
     await backend.writeSetting(id == Record.originalCompany ? 'organization' : 'company:$id', clean);
     _companies[id] = clean;
     notifyListeners();
+    await refreshReminders?.call();
   }
 
   late String _deviceId;
@@ -105,6 +117,7 @@ class Repository extends ChangeNotifier {
     final active = await backend.readSetting('activeCompany');
     if (active != null && _companies.containsKey(active)) _companyId = active;
     language = await backend.readSetting('language') == 'en' ? 'en' : 'cs';
+    remindersEnabled = await backend.readSetting('deadlineReminders') != 'false';
     final savedAppearance = await backend.readSetting('appearance');
     appearance = ['light', 'dark', 'system'].contains(savedAppearance)
         ? savedAppearance!
@@ -129,6 +142,7 @@ class Repository extends ChangeNotifier {
         )
         .toList();
     notifyListeners();
+    await refreshReminders?.call();
   }
 
   List<Record> ofType(String type) =>

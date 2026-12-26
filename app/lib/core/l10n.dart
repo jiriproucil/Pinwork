@@ -40,6 +40,12 @@ class LText extends StatelessWidget {
 }
 
 const english = <String, String>{
+  'Upozornění na termíny': 'Deadline reminders',
+  'Ve všech firmách. Termíny bez času připomenout v 9:00.':
+      'For all companies. Remind me at 09:00 for deadlines without a time.',
+  'Upozornění se nepodařilo aktualizovat.': 'Could not update deadline reminders.',
+  'Povolte oznámení pro Pinwork v nastavení systému.':
+      'Allow notifications for Pinwork in system settings.',
   'Každý záznam na jednu stránku A4': 'One A4 page per record',
   'Místo pro ruční poznámku': 'Space for handwritten notes',
   'Podpis při dokončení': 'Completion signature',
