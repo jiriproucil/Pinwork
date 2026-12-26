@@ -48,6 +48,8 @@ void main() {
     final original = await repo.save(draft: draft, newPhotos: [PreparedPhoto(bytes, bytes)]);
     await backend.close();
     final legacy = await databaseFactoryFfi.openDatabase('${directory.path}/pinwork.db');
+    await legacy.execute('DROP INDEX records_company_code');
+    await legacy.execute('CREATE UNIQUE INDEX legacy_code ON records(code)');
     await legacy.execute('ALTER TABLE records DROP COLUMN company_id');
     await legacy.setVersion(2);
     await legacy.close();
@@ -74,6 +76,42 @@ void main() {
     await repo.selectCompany(Record.originalCompany);
     expect(repo.records.single.uuid, original.uuid);
     expect(await repo.photoBytes(photoId, thumb: true), bytes);
+  }, skip: !(Platform.isWindows || Platform.isLinux));
+
+  test('A migrated company continues its old numbers, even across languages and deletion', () async {
+    final directory = await Directory.systemTemp.createTemp('pinwork-codes-');
+    addTearDown(() => directory.delete(recursive: true));
+    var backend = SqliteBackend(dataDirectory: directory);
+    var repo = Repository(backend, defaultConfig);
+    await repo.init();
+    await repo.addCompany('Pobočka');
+    final draft = RecordDraft(type: 'defect', status: 'Čeká', priority: 'Střední')
+      ..title = 'Kontrola dveří';
+    final original = await repo.save(draft: draft);
+    final year = original.createdAt.toLocal().year;
+    await repo.delete(original);
+    await backend.close();
+
+    final old = await databaseFactoryFfi.openDatabase('${directory.path}/pinwork.db');
+    await old.execute('DROP INDEX records_company_code');
+    await old.execute('CREATE UNIQUE INDEX legacy_code ON records(code)');
+    await old.update('records', {'code': 'ISS-$year-0027'}, where: 'uuid=?', whereArgs: [original.uuid]);
+    await old.delete('sequences');
+    await old.setVersion(3);
+    await old.close();
+
+    backend = SqliteBackend(dataDirectory: directory);
+    addTearDown(backend.close);
+    repo = Repository(backend, defaultConfig);
+    await repo.init();
+    expect(repo.records, isEmpty);
+    final record = await repo.save(draft: draft);
+    expect(record.code, 'Pobočka-ZAVADA-$year-0028');
+    await repo.setOrganization('Sever');
+    expect(repo.byUuid(record.uuid)!.code, 'Sever-ZAVADA-$year-0028');
+    expect((await repo.save(existing: record, draft: draft)).code, 'Sever-ZAVADA-$year-0028');
+    await repo.addCompany('Jih');
+    expect((await repo.save(draft: draft)).code, 'Jih-ZAVADA-$year-0001');
   }, skip: !(Platform.isWindows || Platform.isLinux));
 
   test('Optional task time determines ordering and overdue status', () async {

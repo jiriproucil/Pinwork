@@ -36,6 +36,9 @@ class Repository extends ChangeNotifier {
   String get companyId => _companyId;
   String get organization => _companies[_companyId] ?? '';
 
+  String codePattern(RecordType type) =>
+      '${companyCodePrefix(_companies, companyId, language)}${type.prefixFor(language)}-YYYY-0001';
+
   Future<void> selectCompany(String id) async {
     if (!_companies.containsKey(id)) throw StateError('Unknown company');
     await backend.writeSetting('activeCompany', id);
@@ -49,8 +52,8 @@ class Repository extends ChangeNotifier {
     final id = _uuid.v4();
     await backend.writeSetting('company:$id', clean);
     _companies[id] = clean;
-    notifyListeners();
     await selectCompany(id);
+    await _reload();
   }
   String language = 'cs';
   String appearance = 'light';
@@ -79,8 +82,7 @@ class Repository extends ChangeNotifier {
     }
     await backend.writeSetting('language', value);
     language = value;
-    notifyListeners();
-    await refreshReminders?.call();
+    await _reload();
   }
 
   Set<String>? reportFields;
@@ -100,8 +102,7 @@ class Repository extends ChangeNotifier {
     final id = companyId;
     await backend.writeSetting(id == Record.originalCompany ? 'organization' : 'company:$id', clean);
     _companies[id] = clean;
-    notifyListeners();
-    await refreshReminders?.call();
+    await _reload();
   }
 
   late String _deviceId;
@@ -140,6 +141,9 @@ class Repository extends ChangeNotifier {
   }
 
   Future<void> _reload() async {
+    final prefixes = {
+      for (final id in _companies.keys) id: companyCodePrefix(_companies, id, language),
+    };
     final photos = await backend.loadPhotos();
     final byRecord = <String, List<Photo>>{};
     for (final p in photos.where((p) => p.deletedAt == null)) {
@@ -149,6 +153,7 @@ class Repository extends ChangeNotifier {
         .where((r) => r.deletedAt == null)
         .map(
           (r) => r.copyWith(
+            companyPrefix: prefixes[r.companyId],
             photos: (byRecord[r.uuid] ?? [])
               ..sort((a, b) => a.position.compareTo(b.position)),
           ),
@@ -249,7 +254,7 @@ class Repository extends ChangeNotifier {
     }
 
     final now = DateTime.now().toUtc();
-    final code = existing?.code ?? await _nextCode(type, now);
+    final code = existing?.localCode ?? await _nextCode(owner, type, now);
     final done = type.isFinal(d.status);
     final record = Record(
       companyId: owner,
@@ -406,13 +411,13 @@ class Repository extends ChangeNotifier {
     if (record.companyId != companyId) throw StateError('Record belongs to another company');
   }
 
-  Future<String> _nextCode(RecordType type, DateTime now) async {
+  Future<String> _nextCode(String owner, RecordType type, DateTime now) async {
     final year = now.toLocal().year;
     final prefix = type.prefixFor(language);
     while (true) {
-      final n = await backend.nextSeq(type.sequenceKey, year);
+      final n = await backend.nextSeq(type.sequenceFor(owner), year);
       final code = '$prefix-$year-${n.toString().padLeft(4, '0')}';
-      if (!await backend.codeExists(code)) return code; // pojistka proti kolizi
+      if (!await backend.codeExists(owner, code)) return code;
     }
   }
 

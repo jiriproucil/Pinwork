@@ -127,15 +127,16 @@ class _DetailContent extends StatelessWidget {
             children: [
               Icon(type.icon, size: 20, color: muted),
               const SizedBox(width: 8),
-              LText(
-                '${type.singular} · ${r.code}',
-                style: TextStyle(
-                  color: muted,
-                  fontFamily: 'monospace',
-                  fontSize: 13,
+              Expanded(
+                child: SelectableText(
+                  '${tr(context, type.singular)} · ${r.code}',
+                  style: TextStyle(
+                    color: muted,
+                    fontFamily: 'monospace',
+                    fontSize: 13,
+                  ),
                 ),
               ),
-              const Spacer(),
               IconButton(
                 tooltip: tr(context, 'Zavřít'),
                 icon: const Icon(Icons.close),
@@ -235,7 +236,7 @@ class _DetailContent extends StatelessWidget {
                   if (context.mounted) {
                     Navigator.pop(context);
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: LText('${r.code} smazáno')),
+                      SnackBar(content: Text('${r.code} ${tr(context, 'smazáno')}')),
                     );
                   }
                 },

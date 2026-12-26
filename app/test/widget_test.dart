@@ -7,6 +7,49 @@ import 'package:pinwork/data/repository.dart';
 import 'package:pinwork/main.dart';
 
 void main() {
+  testWidgets('Evidence filters issues by status and defaults to pending', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 960);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final repo = Repository(MemoryBackend(), defaultConfig);
+    await repo.init();
+    final titles = ['Kapající kohoutek', 'Oprava kliky', 'Výměna žárovky'];
+    final statuses = ['Čeká', 'V řešení', 'Hotovo'];
+    for (var i = 0; i < statuses.length; i++) {
+      await repo.save(
+        draft: RecordDraft(
+          type: 'defect',
+          status: statuses[i],
+          priority: 'Střední',
+        )..title = titles[i],
+      );
+    }
+    await tester.pumpWidget(PinworkApp(repo: repo));
+    await tester.tap(find.text('Evidence'));
+    await tester.pumpAndSettle();
+
+    Finder chip(String label) => find.widgetWithText(ChoiceChip, label);
+    expect(chip('Nehotové'), findsNothing);
+    expect(tester.widget<ChoiceChip>(chip('Čeká')).selected, isTrue);
+    for (final filter in [...statuses, 'Vše']) {
+      await tester.tap(chip(filter));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < titles.length; i++) {
+        final visible = filter == 'Vše' || statuses[i] == filter;
+        expect(find.text(titles[i]), visible ? findsOneWidget : findsNothing);
+      }
+    }
+    await repo.setLanguage('en');
+    await tester.pumpAndSettle();
+    expect(chip('Open'), findsNothing);
+    for (final label in ['Pending', 'In progress', 'Done', 'All']) {
+      expect(chip(label), findsOneWidget);
+    }
+  });
+
   testWidgets('Settings creates workspaces and the switcher matches its button width', (tester) async {
     tester.view.physicalSize = const Size(1440, 960);
     tester.view.devicePixelRatio = 1;

@@ -345,9 +345,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(type.icon, color: type.color),
                     title: LText(type.name),
-                    subtitle: Text(
-                      '${type.prefixFor(repo.language)}-YYYY-0001',
-                    ),
+                    subtitle: Text(repo.codePattern(type)),
                   ),
               ],
             ),

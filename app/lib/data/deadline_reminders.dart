@@ -74,9 +74,8 @@ class DeadlineReminders {
           if ((companies[record.companyId] ?? '').isNotEmpty)
             companies[record.companyId]!,
         ].join(' · ');
-        wanted.add(
-          _Reminder(record.uuid, at, title, '${record.code} · ${record.title}'),
-        );
+        final prefix = companyCodePrefix(companies, record.companyId, en ? 'en' : 'cs');
+        wanted.add(_Reminder(record.uuid, at, title, '$prefix${record.localCode} · ${record.title}'));
       }
     }
     if (wanted.isEmpty && previous == null) {

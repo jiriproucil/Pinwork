@@ -172,7 +172,6 @@ const english = <String, String>{
   'Termín do': 'Due date',
   'Termín': 'Due',
   'Zadáno': 'Assigned on',
-  'Nehotové': 'Open',
   'Podle priority': 'By priority',
   'Podle termínu': 'By due date',
   'Nejnovější': 'Newest first',

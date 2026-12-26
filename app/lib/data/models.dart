@@ -1,5 +1,18 @@
 import 'dart:typed_data';
 
+String companyCodePrefix(Map<String, String> companies, String id, String language) {
+  if (companies.length < 2) return '';
+  String name(String key) {
+    final value = companies[key] ?? '';
+    return value.isNotEmpty ? value : (language == 'en' ? 'My company' : 'Moje firma');
+  }
+  final label = name(id);
+  final matches = companies.keys.where((key) => name(key).toLowerCase() == label.toLowerCase()).toList();
+  if (matches.length == 1) return '$label-';
+  matches.sort();
+  return '$label [${matches.indexOf(id) + 1}]-';
+}
+
 /// Fotka záznamu. Soubor je neměnný – jen přibude nebo se označí jako smazaný.
 class Photo {
   final String uuid;
@@ -39,7 +52,9 @@ class Record {
   static const originalCompany = 'original';
   final String companyId;
   final String uuid;
-  final String code;
+  final String localCode;
+  final String companyPrefix;
+  String get code => '$companyPrefix$localCode';
   final String type;
   final String title;
   final String location;
@@ -61,7 +76,8 @@ class Record {
   const Record({
     this.companyId = originalCompany,
     required this.uuid,
-    required this.code,
+    required String code,
+    this.companyPrefix = '',
     required this.type,
     required this.title,
     required this.location,
@@ -79,12 +95,13 @@ class Record {
     required this.deletedAt,
     required this.deviceId,
     this.photos = const [],
-  });
+  }) : localCode = code;
 
-  Record copyWith({List<Photo>? photos}) => Record(
+  Record copyWith({List<Photo>? photos, String? companyPrefix}) => Record(
         companyId: companyId,
         uuid: uuid,
-        code: code,
+        code: localCode,
+        companyPrefix: companyPrefix ?? this.companyPrefix,
         type: type,
         title: title,
         location: location,
@@ -107,7 +124,7 @@ class Record {
   Map<String, Object?> toMap() => {
         'uuid': uuid,
         'company_id': companyId,
-        'code': code,
+        'code': localCode,
         'type': type,
         'title': title,
         'location': location,

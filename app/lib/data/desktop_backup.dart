@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import 'company_sequences.dart';
 import 'models.dart';
 
 const _manifestName = 'pinwork.json';
@@ -37,10 +38,13 @@ class DesktopBackup {
       final staged = p.join(temp.path, 'backup.zip');
       final photoPath = photos.path;
       await db.transaction((tx) async {
+        final records = await tx.query('records');
+        final codes = records.map((row) => row['code']).toSet();
         final manifest = {
           'format': 'pinwork',
-          'version': 1,
-          'records': await tx.query('records'),
+          // Older releases require globally unique codes when restoring a ZIP.
+          'version': codes.length == records.length ? 1 : 2,
+          'records': records,
           'photos': await tx.query('photos'),
           'sequences': await tx.query('sequences'),
           'settings': {
@@ -107,6 +111,7 @@ class DesktopBackup {
           keptIds.add(id);
         }
         await batch.commit(noResult: true);
+        if (manifest['version'] == 1) await seedCompanySequences(tx);
         if ((await tx.rawQuery('PRAGMA foreign_key_check(photos)'))
             .isNotEmpty) {
           throw _invalid;
@@ -196,7 +201,7 @@ Map<String, dynamic> _unpack(String path, String stage) {
     }
     final manifest =
         jsonDecode(utf8.decode(header.content)) as Map<String, dynamic>;
-    if (manifest['format'] != 'pinwork' || manifest['version'] != 1) {
+    if (manifest['format'] != 'pinwork' || !{1, 2}.contains(manifest['version'])) {
       throw _invalid;
     }
     final seen = <String>{};

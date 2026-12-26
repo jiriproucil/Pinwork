@@ -242,6 +242,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
         removedPhotos: _removed,
       );
       if (!mounted) return;
+      final message = '${tr(context, 'Uloženo')} ${saved.code}';
       if (wasNew) {
         // formulář se vyčistí pro další zápis
         setState(() {
@@ -249,11 +250,13 @@ class _RecordFormPageState extends State<RecordFormPage> {
           _fill(null);
           _formKey++;
         });
-        _toast('Uloženo ${saved.code}. Můžete zadat další.');
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text('$message. ${tr(context, 'Můžete zadat další.')}')));
       } else {
         Navigator.pop(context);
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: LText('Uloženo ${saved.code}')));
+            .showSnackBar(SnackBar(content: Text(message)));
       }
     } on ValidationError catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -303,7 +306,7 @@ class _RecordFormPageState extends State<RecordFormPage> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: LText(e == null ? type.newLabel : 'Úprava · ${e.code}'),
+          title: Text(e == null ? tr(context, type.newLabel) : '${tr(context, 'Úprava')} · ${e.code}'),
           actions: [
             Padding(
               padding: const EdgeInsets.only(right: 12),

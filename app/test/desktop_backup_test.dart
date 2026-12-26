@@ -46,6 +46,8 @@ void main() {
       final id = original.photos.single.uuid;
       await source.addCompany('Sklad');
       final second = await source.save(draft: draft..title = 'Řemen');
+      expect(second.code, 'Sklad-${original.localCode}');
+      expect(source.codePattern(defaultConfig.type('task')), 'Sklad-UKOL-YYYY-0001');
       await source.setAppearance('dark');
       await source.setLanguage('en');
       await source.setRemindersEnabled(false);
@@ -90,12 +92,12 @@ void main() {
         expect(await localDb.deviceId(), localDevice);
         expect(await localDb.readSetting('scheduledDeadlines'), '{"local":2}');
         await target.selectCompany(Record.originalCompany);
-        expect(target.records.single.code, original.code);
+        expect(target.records.single.code, 'Dílna-${original.localCode}');
         expect(await target.photoBytes(id), photo.full);
         expect(await target.photoBytes(id, thumb: true), photo.thumb);
       }
       expect(await localDb.readPhoto(displaced.photos.single.uuid), isNull);
-      expect((await target.save(draft: draft)).code, endsWith('-0003'));
+      expect((await target.save(draft: draft)).code, 'Dílna-TASK-${original.createdAt.toLocal().year}-0002');
 
       // An incomplete source must not overwrite a previously saved backup.
       await db.discardPhotoFiles(id);

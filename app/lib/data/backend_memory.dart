@@ -50,7 +50,7 @@ class MemoryBackend implements Backend {
 
   @override
   Future<void> saveRecord(Record record, List<Photo> photos) async {
-    _records[record.uuid] = record.copyWith(photos: const []);
+    _records[record.uuid] = record.copyWith(photos: const [], companyPrefix: '');
     for (final p in photos) {
       _photos[p.uuid] = p;
     }
@@ -59,7 +59,7 @@ class MemoryBackend implements Backend {
   @override
   Future<void> saveRecords(List<Record> records) async {
     for (final r in records) {
-      _records[r.uuid] = r.copyWith(photos: const []);
+      _records[r.uuid] = r.copyWith(photos: const [], companyPrefix: '');
     }
   }
 
@@ -80,6 +80,6 @@ class MemoryBackend implements Backend {
       _files[thumb ? '${uuid}_t' : uuid];
 
   @override
-  Future<bool> codeExists(String code) async =>
-      _records.values.any((r) => r.code == code);
+  Future<bool> codeExists(String companyId, String code) async =>
+      _records.values.any((r) => r.companyId == companyId && r.localCode == code);
 }

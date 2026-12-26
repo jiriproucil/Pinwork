@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../data/models.dart';
+
 /// Stav záznamu. [isFinal] = koncový stav (hotovo, zamítnuto…) – nepočítá se do „nehotových“.
 class StatusDef {
   final String name;
@@ -67,6 +69,9 @@ class RecordType {
 
   String prefixFor(String language) =>
       language == 'en' ? (englishPrefix ?? prefix) : prefix;
+
+  String sequenceFor(String companyId) =>
+      companyId == Record.originalCompany ? sequenceKey : '$companyId:$sequenceKey';
 
   bool has(RecordField f) => fields.contains(f);
   StatusDef status(String name) =>

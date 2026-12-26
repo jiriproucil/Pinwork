@@ -9,6 +9,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart'
 import 'package:uuid/uuid.dart';
 
 import 'backend.dart';
+import 'company_sequences.dart';
 import 'desktop_backup.dart';
 import 'models.dart';
 
@@ -75,7 +76,34 @@ class SqliteBackend implements Backend, BackupStorage {
   late Directory _photoDir;
 
   /// Verze schématu. Nová pole se přidávají jen migrací v [_migrate] – stávající data zůstanou.
-  static const _schemaVersion = 3;
+  static const _schemaVersion = 4;
+
+  static Future<void> _createRecords(Database db, String table) async {
+    await db.execute('''
+    CREATE TABLE $table (
+      uuid TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL DEFAULT '${Record.originalCompany}',
+      code TEXT NOT NULL,
+      type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      location TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL,
+      priority TEXT NOT NULL,
+      term TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      who TEXT NOT NULL DEFAULT '',
+      due TEXT NOT NULL DEFAULT '',
+      assigned TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      resolved_at TEXT,
+      deleted_at TEXT,
+      device_id TEXT NOT NULL
+    )''');
+  }
+
+  static const _codeIndex = 'CREATE UNIQUE INDEX records_company_code ON records(company_id, code)';
 
   static Future<void> _migrate(Database db, int from, int to) async {
     if (from < 3) {
@@ -87,6 +115,17 @@ class SqliteBackend implements Backend, BackupStorage {
           "ALTER TABLE records ADD COLUMN $c TEXT NOT NULL DEFAULT ''",
         );
       }
+    }
+    if (from < 4) {
+      await db.execute('PRAGMA defer_foreign_keys = ON');
+      await _createRecords(db, 'records_new');
+      final columns = (await db.rawQuery('PRAGMA table_info(records_new)'))
+          .map((row) => row['name'] as String).join(', ');
+      await db.execute('INSERT INTO records_new ($columns) SELECT $columns FROM records');
+      await db.execute('DROP TABLE records');
+      await db.execute('ALTER TABLE records_new RENAME TO records');
+      await db.execute(_codeIndex);
+      await seedCompanySequences(db);
     }
   }
 
@@ -109,28 +148,8 @@ class SqliteBackend implements Backend, BackupStorage {
       options: OpenDatabaseOptions(
         version: _schemaVersion,
         onCreate: (db, v) async {
-          await db.execute('''
-          CREATE TABLE records (
-            uuid TEXT PRIMARY KEY,
-            company_id TEXT NOT NULL DEFAULT '${Record.originalCompany}',
-            code TEXT NOT NULL UNIQUE,
-            type TEXT NOT NULL,
-            title TEXT NOT NULL,
-            location TEXT NOT NULL DEFAULT '',
-            status TEXT NOT NULL,
-            priority TEXT NOT NULL,
-            term TEXT NOT NULL DEFAULT '',
-            description TEXT NOT NULL DEFAULT '',
-            note TEXT NOT NULL DEFAULT '',
-            who TEXT NOT NULL DEFAULT '',
-            due TEXT NOT NULL DEFAULT '',
-            assigned TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            resolved_at TEXT,
-            deleted_at TEXT,
-            device_id TEXT NOT NULL
-          )''');
+          await _createRecords(db, 'records');
+          await db.execute(_codeIndex);
           await db.execute('''
           CREATE TABLE photos (
             uuid TEXT PRIMARY KEY,
@@ -249,10 +268,10 @@ class SqliteBackend implements Backend, BackupStorage {
   }
 
   @override
-  Future<bool> codeExists(String code) async => (await _db.query(
+  Future<bool> codeExists(String companyId, String code) async => (await _db.query(
     'records',
     columns: ['uuid'],
-    where: 'code = ?',
-    whereArgs: [code],
+    where: 'company_id = ? AND code = ?',
+    whereArgs: [companyId, code],
   )).isNotEmpty;
 }

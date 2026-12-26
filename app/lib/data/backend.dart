@@ -32,5 +32,5 @@ abstract class Backend {
   Future<void> writePhotoFiles(String uuid, PreparedPhoto photo);
   Future<void> discardPhotoFiles(String uuid);
   Future<Uint8List?> readPhoto(String uuid, {bool thumb = false});
-  Future<bool> codeExists(String code);
+  Future<bool> codeExists(String companyId, String code);
 }

@@ -47,7 +47,7 @@ class Gallery extends StatefulWidget {
 }
 
 class _GalleryState extends State<Gallery> with AutomaticKeepAliveClientMixin {
-  String _status = '_open'; // _open, _all nebo název stavu
+  late String? _status = widget.type.statuses.first.name;
   String _q = '';
   SortBy _sort = SortBy.priority;
   final _selected = <String>{}; // uuid vybraných záznamů
@@ -62,10 +62,7 @@ class _GalleryState extends State<Gallery> with AutomaticKeepAliveClientMixin {
     final cfg = repo.config;
     final q = _norm(_q.trim());
     final a = all.where((r) {
-      if (_status == '_open' && type.isFinal(r.status)) return false;
-      if (_status != '_open' && _status != '_all' && r.status != _status) {
-        return false;
-      }
+      if (_status != null && r.status != _status) return false;
       if (q.isNotEmpty &&
           !_norm(
             '${r.code} ${r.title} ${r.location} ${r.description} ${r.note} ${r.who}',
@@ -171,11 +168,6 @@ class _GalleryState extends State<Gallery> with AutomaticKeepAliveClientMixin {
     List<Record> all,
     List<Record> shown,
   ) {
-    final chips = <(String, String)>[
-      ('_open', 'Nehotové'),
-      for (final s in type.statuses) (s.name, s.name),
-      ('_all', 'Vše'),
-    ];
     final muted = Theme.of(context).colorScheme.outline;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
@@ -187,11 +179,11 @@ class _GalleryState extends State<Gallery> with AutomaticKeepAliveClientMixin {
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final (v, label) in chips)
+              for (final status in [...type.statuses.map((s) => s.name), null])
                 ChoiceChip(
-                  label: LText(label),
-                  selected: _status == v,
-                  onSelected: (_) => setState(() => _status = v),
+                  label: LText(status ?? 'Vše'),
+                  selected: _status == status,
+                  onSelected: (_) => setState(() => _status = status),
                 ),
             ],
           ),
@@ -597,6 +589,8 @@ class RecordCard extends StatelessWidget {
                   ),
                   Text(
                     r.code,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 11,
                       color: muted,
