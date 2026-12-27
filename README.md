@@ -16,6 +16,10 @@ Pinwork works offline on Windows and macOS. Records and photos stay on your comp
 
 ### Download and open Pinwork
 
+[Windows x64 ZIP](https://github.com/jiriproucil/Pinwork/releases/latest/download/Pinwork-Windows-x64.zip) · [macOS ZIP](https://github.com/jiriproucil/Pinwork/releases/latest/download/Pinwork-macOS.zip)
+
+You may download, install and use the released program free of charge for personal and professional purposes, including commercial work. This permission excludes modification and redistribution. All other rights are reserved. Third-party components retain their own licenses.
+
 Open the [latest GitHub release](https://github.com/jiriproucil/Pinwork/releases/latest), expand **Assets** and choose the package for your system.
 
 - **Windows x64** · Extract the entire `Pinwork-Windows-x64.zip` archive into one folder. Open `pinwork.exe` there and keep the other files alongside it.
@@ -76,6 +80,10 @@ Aplikace funguje offline ve Windows a na macOS. Záznamy a fotografie zůstávaj
 *Přehled ukazuje, které práce čekají na vyřízení a které už jsou po termínu.*
 
 ### Stažení a první spuštění
+
+[ZIP pro Windows x64](https://github.com/jiriproucil/Pinwork/releases/latest/download/Pinwork-Windows-x64.zip) · [ZIP pro macOS](https://github.com/jiriproucil/Pinwork/releases/latest/download/Pinwork-macOS.zip)
+
+Vydaný program si můžete zdarma stáhnout, nainstalovat a používat pro osobní i pracovní účely včetně komerční práce. Povolení nezahrnuje úpravy ani další šíření programu. Ostatní práva zůstávají vyhrazena. Pro součásti třetích stran platí jejich vlastní licence.
 
 V [posledním vydání na GitHubu](https://github.com/jiriproucil/Pinwork/releases/latest) rozbalte **Assets** a vyberte balíček pro svůj systém.
 
